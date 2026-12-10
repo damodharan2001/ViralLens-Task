@@ -1,6 +1,6 @@
 import { pool, tx } from "../db/index.js";
-import { embedDocuments, toVector } from "../lib/llm.js";
-import { chunkDocument } from "./chunk.js";
+import { currentEmbeddingSpace, embedDocuments, toVector } from "../lib/llm.js";
+import { chunkDocument, embedTextFor } from "./chunk.js";
 import { type FileKind, parseDocument } from "./parse.js";
 import { UserFacingError } from "./types.js";
 
@@ -43,6 +43,7 @@ export async function processJob(job: Job): Promise<void> {
     const parsed = await parseDocument(job.file, job.kind);
     const chunks = chunkDocument(parsed, job.title);
     if (!chunks.length) throw new UserFacingError("No readable text was found in this file.");
+    const spaceId = await currentEmbeddingSpace();
     const vectors = await embedDocuments(chunks.map((c) => c.embedText));
 
     const outcome = await tx(async (c) => {
@@ -102,8 +103,10 @@ export async function processJob(job: Job): Promise<void> {
         job.versionId,
       ]);
       await c.query(
-        "UPDATE document_versions SET status = 'ready', is_current = true, page_count = $2, error = NULL WHERE id = $1",
-        [job.versionId, parsed.pageCount],
+        `UPDATE document_versions
+         SET status = 'ready', is_current = true, page_count = $2, error = NULL, embedding_space_id = $3
+         WHERE id = $1`,
+        [job.versionId, parsed.pageCount, spaceId],
       );
       return "ready";
     });
@@ -120,6 +123,43 @@ export async function processJob(job: Job): Promise<void> {
       message,
     ]);
   }
+}
+
+/**
+ * Re-embed every ready document whose vectors came from a different
+ * embedding space (e.g. the model server was upgraded or swapped). Until a
+ * document is re-embedded, search skips it rather than comparing vectors
+ * that don't mean the same thing. Uses the stored chunk text, so the
+ * original file isn't needed.
+ */
+export async function reindexStaleDocuments(): Promise<void> {
+  const spaceId = await currentEmbeddingSpace();
+  const { rows: stale } = await pool.query<{ id: string; document_id: string; title: string }>(
+    `SELECT v.id, v.document_id, d.title FROM document_versions v
+     JOIN documents d ON d.id = v.document_id
+     WHERE v.status = 'ready' AND v.embedding_space_id IS DISTINCT FROM $1`,
+    [spaceId],
+  );
+  if (!stale.length) return;
+  console.log(`re-indexing ${stale.length} document version(s) for embedding space ${spaceId}`);
+
+  for (const v of stale) {
+    const { rows: chunks } = await pool.query<{ id: string; content: string }>(
+      "SELECT id, content FROM chunks WHERE version_id = $1 ORDER BY chunk_index",
+      [v.id],
+    );
+    const vectors = await embedDocuments(chunks.map((c) => embedTextFor(v.title, c.content)));
+    await tx(async (c) => {
+      // Skip if deleted or replaced meanwhile.
+      const still = await c.query("SELECT 1 FROM document_versions WHERE id = $1 AND status = 'ready' FOR UPDATE", [v.id]);
+      if (!still.rowCount) return;
+      for (let i = 0; i < chunks.length; i++) {
+        await c.query("UPDATE chunks SET embedding = $2::vector WHERE id = $1", [chunks[i].id, toVector(vectors[i])]);
+      }
+      await c.query("UPDATE document_versions SET embedding_space_id = $2 WHERE id = $1", [v.id, spaceId]);
+    });
+  }
+  console.log("re-indexing done");
 }
 
 /**

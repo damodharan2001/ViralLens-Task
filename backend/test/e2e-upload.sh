@@ -41,11 +41,18 @@ check "same name -> asks if new version" "$(upload alice "$TMP/Leave Policy.pdf"
 check "  with code possible_new_version" "$(field .code)" possible_new_version
 check "identical file as new version -> unchanged" "$(upload alice "$TMP/Leave Policy.pdf" -F documentId=$DOC)" 200
 
+echo "== While a new version is processing"
+# Put a version into 'processing' directly: racing a real upload is flaky
+# (with a fast model, processing finishes before the next request).
+FAKE=$(psql_q "INSERT INTO document_versions (document_id, user_id, version, filename, mime_type, size_bytes, sha256)
+  SELECT id, user_id, 99, 'x.pdf', 'application/pdf', 1, 'fake' FROM documents WHERE id='$DOC' RETURNING id" | head -1)
+check "  the old version is still current" "$(psql_q "SELECT version FROM document_versions WHERE document_id='$DOC' AND is_current")" 1
+check "  another new version is refused (409)" "$(upload alice "$FIX/leave-policy-v2.pdf" -F documentId=$DOC)" 409
+psql_q "DELETE FROM document_versions WHERE id='$FAKE'" >/dev/null
+
 echo "== Upload v2 as a new version"
 cp "$FIX/leave-policy-v2.pdf" "$TMP/Leave Policy.pdf"
 check "v2 accepted" "$(upload alice "$TMP/Leave Policy.pdf" -F documentId=$DOC)" 202
-check "  while processing, v1 is still current" "$(psql_q "SELECT version FROM document_versions WHERE document_id='$DOC' AND is_current")" 1
-check "second version while one processing -> 409" "$(upload alice "$FIX/leave-policy-v1.pdf" -F documentId=$DOC)" 409
 check "v2 becomes ready" "$(wait_ready alice "$DOC")" ready
 check "only v2 remains" "$(psql_q "SELECT string_agg(version::text, ',') FROM document_versions WHERE document_id='$DOC'")" 2
 check "no chunks from v1 remain" "$(psql_q "SELECT count(*) FROM chunks WHERE document_id='$DOC' AND content LIKE '%| 0-2 | 18 |%'")" 0

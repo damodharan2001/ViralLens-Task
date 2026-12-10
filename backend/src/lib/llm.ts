@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { config, EMBEDDING_DIM } from "../config.js";
+import { pool } from "../db/index.js";
 
 /** Any OpenAI-compatible server; by default the local Ollama container. */
 export const llm = new OpenAI({
@@ -44,3 +45,38 @@ export const embedQuery = async (text: string) => (await embed([queryPrefix + te
 
 /** pgvector literal: '[0.1,0.2,...]' */
 export const toVector = (v: number[]) => `[${v.join(",")}]`;
+
+const PROBE = "Embedding space probe: Annual leave is 23 days after 4 years. Holiday 12, Berlin, 2026-12-10.";
+/** Same server gives ~0.0000; different servers gave 0.03-0.34 in testing. */
+const SAME_SPACE_MAX_DISTANCE = 0.002;
+
+let spacePromise: Promise<number> | null = null;
+
+/**
+ * Id of the embedding space the current model server produces (see
+ * embedding_spaces in schema.sql). Computed once; retried if the model
+ * server was unreachable.
+ */
+export function currentEmbeddingSpace(): Promise<number> {
+  spacePromise ??= (async () => {
+    const [probe] = await embedDocuments([PROBE]);
+    const vec = toVector(probe);
+    const { rows } = await pool.query<{ id: number }>(
+      `SELECT id FROM embedding_spaces
+       WHERE model = $1 AND (probe <=> $2::vector) < $3
+       ORDER BY probe <=> $2::vector LIMIT 1`,
+      [config.EMBEDDING_MODEL, vec, SAME_SPACE_MAX_DISTANCE],
+    );
+    if (rows[0]) return rows[0].id;
+    const ins = await pool.query<{ id: number }>(
+      "INSERT INTO embedding_spaces (model, probe) VALUES ($1, $2::vector) RETURNING id",
+      [config.EMBEDDING_MODEL, vec],
+    );
+    console.log(`new embedding space ${ins.rows[0].id} (${config.EMBEDDING_MODEL} @ ${config.LLM_BASE_URL})`);
+    return ins.rows[0].id;
+  })().catch((e) => {
+    spacePromise = null;
+    throw e;
+  });
+  return spacePromise;
+}

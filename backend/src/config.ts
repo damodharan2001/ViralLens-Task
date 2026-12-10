@@ -13,8 +13,14 @@ const Env = z.object({
   // open-source models, no key). Point at another provider by changing these.
   LLM_BASE_URL: z.string().url().default("http://ollama:11434/v1"),
   LLM_API_KEY: z.string().default("ollama"), // Ollama ignores it
-  CHAT_MODEL: z.string().default("qwen2.5:3b"),
+  // qwen2.5:3b with num_ctx 8192 (created by the compose "models" step, or
+  // see README for native Ollama). Ollama's OpenAI-compatible API can't set
+  // the context per request, and the default (2-4K) silently truncates.
+  CHAT_MODEL: z.string().default("qwen2.5-8k"),
   EMBEDDING_MODEL: z.string().default("nomic-embed-text"),
+  // Loose pre-filter: chunks farther than this from the question are never
+  // shown to the model (see chat/answer.ts). For nomic-embed-text.
+  RELEVANCE_MAX_DISTANCE: z.coerce.number().default(0.45),
 
   FRONTEND_ORIGIN: z.string().default("http://localhost:3000"),
   PORT: z.coerce.number().default(4000),

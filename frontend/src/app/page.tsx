@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, type User } from "@/lib/api";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
+import { ChatPanel } from "@/components/ChatPanel";
 
 export default function Home() {
   const router = useRouter();
@@ -36,12 +37,10 @@ export default function Home() {
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <aside className="w-80 shrink-0 border-r border-zinc-200 bg-white">
+        <aside className="w-64 shrink-0 border-r lg:w-80 border-zinc-200 bg-white">
           <DocumentsPanel />
         </aside>
-        <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-500">
-          Chat comes next.
-        </div>
+        <ChatPanel />
       </div>
     </main>
   );

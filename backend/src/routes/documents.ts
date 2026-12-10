@@ -6,6 +6,7 @@ import { config } from "../config.js";
 import { pool, tx } from "../db/index.js";
 import { detectKind, SUPPORTED_TYPES } from "../ingest/parse.js";
 import { enqueue } from "../ingest/pipeline.js";
+import { currentEmbeddingSpace } from "../lib/llm.js";
 import { requireAuth, userIdOf } from "../middleware/requireAuth.js";
 
 export const documentsRouter = Router();
@@ -145,6 +146,8 @@ type DocRow = {
     page_count: number | null;
     size_bytes: number;
     created_at: string;
+    /** Waiting to be re-embedded for the current model server; not searchable yet. */
+    reindexing: boolean;
   }[];
 };
 
@@ -153,7 +156,8 @@ const LIST_SQL = `
     COALESCE(json_agg(json_build_object(
       'id', v.id, 'version', v.version, 'filename', v.filename, 'status', v.status,
       'error', v.error, 'is_current', v.is_current, 'page_count', v.page_count,
-      'size_bytes', v.size_bytes, 'created_at', v.created_at
+      'size_bytes', v.size_bytes, 'created_at', v.created_at,
+      'reindexing', v.status = 'ready' AND v.embedding_space_id IS DISTINCT FROM $2
     ) ORDER BY v.version DESC) FILTER (WHERE v.id IS NOT NULL), '[]') AS versions
   FROM documents d
   LEFT JOIN document_versions v ON v.document_id = d.id
@@ -161,8 +165,11 @@ const LIST_SQL = `
   GROUP BY d.id
   ORDER BY d.created_at DESC`;
 
+/** Current embedding space, or null if the model server is unreachable. */
+const spaceOrNull = () => currentEmbeddingSpace().catch(() => null);
+
 documentsRouter.get("/", async (req, res) => {
-  const { rows } = await pool.query<DocRow>(LIST_SQL.replace("%EXTRA%", ""), [userIdOf(req)]);
+  const { rows } = await pool.query<DocRow>(LIST_SQL.replace("%EXTRA%", ""), [userIdOf(req), await spaceOrNull()]);
   res.json({ documents: rows });
 });
 
@@ -172,8 +179,9 @@ documentsRouter.get("/:id", async (req, res) => {
     res.status(404).json({ error: "Document not found." });
     return;
   }
-  const { rows } = await pool.query<DocRow>(LIST_SQL.replace("%EXTRA%", "AND d.id = $2"), [
+  const { rows } = await pool.query<DocRow>(LIST_SQL.replace("%EXTRA%", "AND d.id = $3"), [
     userIdOf(req),
+    await spaceOrNull(),
     id.data,
   ]);
   if (!rows[0]) {

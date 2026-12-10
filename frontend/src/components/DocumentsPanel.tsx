@@ -30,7 +30,7 @@ export function DocumentsPanel() {
   }, [load]);
 
   // Poll while anything is processing.
-  const processing = docs?.some((d) => d.versions.some((v) => v.status === "processing"));
+  const processing = docs?.some((d) => d.versions.some((v) => v.status === "processing" || v.reindexing));
   useEffect(() => {
     if (!processing) return;
     const t = setInterval(load, 2000);
@@ -183,7 +183,10 @@ function DocumentRow({ doc }: { doc: Doc }) {
           {current ? ` Answers still use v${current.version}.` : ""}
         </Badge>
       )}
-      {current && latest === current && <Badge tone="green">Ready</Badge>}
+      {current?.reindexing && (
+        <Badge tone="blue">Re-indexing for the current AI model. Not searchable for a moment.</Badge>
+      )}
+      {current && latest === current && !current.reindexing && <Badge tone="green">Ready</Badge>}
     </li>
   );
 }

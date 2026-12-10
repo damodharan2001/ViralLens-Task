@@ -46,3 +46,63 @@ tests encoded the same assumptions as the code.
 **How it was caught:** A first-run pass made me suspicious, so I read the real
 output instead of trusting it. Wrote two tests that failed on the bug, then
 fixed it so each section's heading is written where that section starts.
+
+## 4. A prompt example was copied into a real answer, as a fact, with a citation
+
+**What happened:** The system prompt showed the citation format with a concrete
+example: "Primary carers get 26 weeks of leave [1]." Asked about the *travel*
+policy's meal allowance, the 3B model answered "Primary carers get 26 weeks of
+leave [1]. Daily meal allowance is 55 EUR [1]." The first sentence came from
+my prompt, not the document, and it was cited to the travel policy. The
+citation check passed, because a valid source number was present.
+
+**How it was caught:** Asking a real question in the browser and reading the
+answer, not just checking that it had a citation.
+
+**Fix, in two parts:**
+1. The format is now shown as a worked example in earlier conversation turns,
+   on a made-up topic (ferry fares) that can't be mistaken for user content.
+2. A deterministic check: every number in an answer must appear in the
+   passages or the question, or that sentence is removed and the user is told.
+   A citation number alone proves nothing about the claim.
+
+**Follow-on mistakes while fixing it:** an abstract placeholder ("<fact> [1].")
+made the model reply "[1] [1]"; adding a refusal example made it refuse real
+answers. Both were found only because of the 18-question eval
+(`backend/test/eval.ts`), which replaced one-question spot checks.
+
+## 5. The citation cleanup deleted the answer
+
+**What happened:** Code that removes citation markers pointing at
+non-existent sources turned "you would get [23] days" into "you would get
+ days": the model had put the answer itself in brackets.
+
+**How it was caught:** Reading the raw model output next to the final answer.
+**Fix:** Out-of-range bracketed numbers are now kept as plain text, never
+deleted. Silently removing a figure is worse than leaving a stray bracket.
+
+## 6. Assumed "same model name" means "same vectors"
+
+**What happened:** The design assumed `nomic-embed-text` produces the same
+embeddings wherever it runs. Switching from Ollama in Docker (v0.40) to native
+Ollama (v0.24) moved a known-good passage from distance 0.338 to 0.487, and
+search quietly started missing it. Same text, same model name: up to 0.34
+apart, about as far as unrelated text.
+
+**How it was caught:** A question that worked before started returning "not
+found" after the switch. Embedding identical text on both servers proved it.
+**Fix:** Every document version records an *embedding space* (identified by
+how the server embeds a fixed probe sentence). Search only compares vectors
+from the current space, and on startup stale documents are re-embedded from
+their stored text. In the README this is listed as a product risk: any model
+server upgrade would otherwise break search with no error.
+
+## 7. A relevance threshold tuned on one setup didn't transfer
+
+**What happened:** On Docker Ollama, a cut-off of 0.42 cleanly separated
+answerable from unanswerable questions. On native Ollama the two groups
+overlapped ("Who is the CEO?" at 0.396 vs a real question at 0.414).
+
+**Fix:** The distance gate became a loose pre-filter tuned for recall. The
+safety net is the model's own refusal plus the citation and number checks.
+With the gate off, the model refused all 10 unanswerable questions.

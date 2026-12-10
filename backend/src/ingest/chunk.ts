@@ -11,6 +11,9 @@ export type Chunk = {
 };
 
 export const TARGET_CHARS = 1500;
+
+/** The exact text embedded for a chunk. Re-indexing must use the same format. */
+export const embedTextFor = (title: string, content: string) => `Document: ${title}\n${content}`;
 const MIN_CHARS_BEFORE_SECTION_BREAK = 200;
 
 /** One indivisible piece: a paragraph (or sentence group), or a group of table rows. */
@@ -57,7 +60,7 @@ export function chunkDocument(doc: ParsedDocument, title: string): Chunk[] {
       pageStart: pages.length ? Math.min(...pages) : null,
       pageEnd: pages.length ? Math.max(...pages) : null,
       content,
-      embedText: `Document: ${title}\n${content}`,
+      embedText: embedTextFor(title, content),
     });
     cur = [];
     len = 0;

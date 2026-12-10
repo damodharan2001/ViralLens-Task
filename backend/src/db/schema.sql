@@ -78,3 +78,20 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS messages_conv_idx ON messages(conversation_id, created_at);
+
+-- Embeddings from different model servers (or versions) are not comparable,
+-- even for the same model name: Ollama 0.24 vs 0.40 gave nomic-embed-text
+-- vectors up to 0.34 apart for identical text. Each distinct setup is an
+-- "embedding space", identified by how it embeds a fixed probe sentence.
+-- Search only uses chunks from the current space; others get re-embedded.
+CREATE TABLE IF NOT EXISTS embedding_spaces (
+  id         serial PRIMARY KEY,
+  model      text NOT NULL,
+  probe      vector(768) NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE document_versions
+  ADD COLUMN IF NOT EXISTS embedding_space_id int REFERENCES embedding_spaces(id);
+
+-- Outcome of an assistant message: answered | not_found | unverified.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS status text;

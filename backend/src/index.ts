@@ -5,7 +5,8 @@ import { config } from "./config.js";
 import { migrate } from "./db/index.js";
 import { authRouter } from "./routes/auth.js";
 import { documentsRouter } from "./routes/documents.js";
-import { failInterruptedJobs } from "./ingest/pipeline.js";
+import { conversationsRouter } from "./routes/conversations.js";
+import { failInterruptedJobs, reindexStaleDocuments } from "./ingest/pipeline.js";
 
 const app = express();
 // Only trust X-Forwarded-For behind a real proxy; otherwise clients could
@@ -20,6 +21,7 @@ app.get("/api/health", (_req, res) => {
 });
 app.use("/api/auth", authRouter);
 app.use("/api/documents", documentsRouter);
+app.use("/api/conversations", conversationsRouter);
 
 app.use(
   (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -33,3 +35,5 @@ await failInterruptedJobs();
 app.listen(config.PORT, () => {
   console.log(`backend listening on :${config.PORT}`);
 });
+// In the background: a changed model server makes old vectors incomparable.
+reindexStaleDocuments().catch((e) => console.error("re-indexing failed (will retry on next start):", e));

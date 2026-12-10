@@ -37,6 +37,7 @@ export type DocVersion = {
   page_count: number | null;
   size_bytes: number;
   created_at: string;
+  reindexing: boolean;
 };
 
 export type Doc = {
@@ -50,3 +51,79 @@ export type Doc = {
 export type UploadResult =
   | { documentId: string; versionId: string; version: number }
   | { unchanged: true; documentId: string };
+
+export type Passage = {
+  n: number;
+  chunkId: string;
+  documentId: string;
+  title: string;
+  version: number;
+  pageStart: number | null;
+  pageEnd: number | null;
+  /** null when the source document was deleted or replaced. */
+  content: string | null;
+  missing: null | "deleted" | "replaced";
+};
+
+export type AnswerStatus = "answered" | "not_found" | "unverified";
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: Passage[];
+  status: AnswerStatus | null;
+  created_at: string;
+};
+
+export type Conversation = { id: string; title: string; created_at: string; last_message_at: string | null };
+
+type StreamHandlers = {
+  onSources(passages: Passage[]): void;
+  onToken(text: string): void;
+  onReset(): void;
+  onDone(result: { messageId: string; status: AnswerStatus; content: string; citations: Passage[] }): void;
+  onError(message: string): void;
+};
+
+/** POST a question and read the server-sent events it streams back. */
+export async function askQuestion(
+  conversationId: string,
+  content: string,
+  handlers: StreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`${API_URL}/api/conversations/${conversationId}/messages`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => ({}));
+    handlers.onError(body.error ?? `Request failed (${res.status})`);
+    return;
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let sep: number;
+    while ((sep = buf.indexOf("\n\n")) >= 0) {
+      const frame = buf.slice(0, sep);
+      buf = buf.slice(sep + 2);
+      const event = /^event: (.*)$/m.exec(frame)?.[1];
+      const data = /^data: (.*)$/m.exec(frame)?.[1];
+      if (!event || data === undefined) continue;
+      const payload = JSON.parse(data);
+      if (event === "sources") handlers.onSources(payload);
+      else if (event === "token") handlers.onToken(payload.text);
+      else if (event === "reset") handlers.onReset();
+      else if (event === "done") handlers.onDone(payload);
+      else if (event === "error") handlers.onError(payload.error);
+    }
+  }
+}

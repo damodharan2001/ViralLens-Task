@@ -15,10 +15,6 @@ services:
   ollama:
     image: ollama/ollama:latest
     environment:
-      # Ollama's OpenAI-compatible API can't set the context window per
-      # request, and the default is small enough to silently cut off
-      # retrieved chunks. Set it server-side instead.
-      OLLAMA_CONTEXT_LENGTH: "8192"
       OLLAMA_KEEP_ALIVE: "30m"
     volumes: [ollama:/root/.ollama]
     healthcheck:
@@ -26,12 +22,21 @@ services:
       interval: 3s
       retries: 40
 
-  # One-off: download the models (first run only; cached in the volume).
+  # One-off: download the models (first run only; cached in the volume) and
+  # build "qwen2.5-8k": qwen2.5:3b with an 8K context baked in, so prompts
+  # aren't silently truncated whatever the server's default context is.
   models:
     image: ollama/ollama:latest
     environment:
       OLLAMA_HOST: ollama:11434
-    entrypoint: ["sh", "-c", "ollama pull ${EMBEDDING_MODEL:-nomic-embed-text} && ollama pull ${CHAT_MODEL:-qwen2.5:3b}"]
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        ollama pull nomic-embed-text &&
+        ollama pull qwen2.5:3b &&
+        printf 'FROM qwen2.5:3b\nPARAMETER num_ctx 8192\n' > /tmp/Modelfile &&
+        ollama create qwen2.5-8k -f /tmp/Modelfile
     depends_on:
       ollama: { condition: service_healthy }
     restart: "no"
