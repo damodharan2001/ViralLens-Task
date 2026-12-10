@@ -273,7 +273,7 @@ trusting the passing checks. The fix
 became decision 1: the example moved to a made-up topic, and a deterministic
 check now requires every number in an answer to appear in its sources.
 
-All eight cases, from a security hole in rate limiting to embeddings that
+All nine cases, from a security hole in rate limiting to embeddings that
 differ between Ollama versions, are written up in
 [docs/ai-log.md](docs/ai-log.md) with how each was caught.
 
