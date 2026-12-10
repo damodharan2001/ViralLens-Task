@@ -7,6 +7,7 @@ import { authRouter } from "./routes/auth.js";
 import { documentsRouter } from "./routes/documents.js";
 import { conversationsRouter } from "./routes/conversations.js";
 import { failInterruptedJobs, reindexStaleDocuments } from "./ingest/pipeline.js";
+import { resumePendingSummaries } from "./ingest/summarize.js";
 
 const app = express();
 // Only trust X-Forwarded-For behind a real proxy; otherwise clients could
@@ -36,4 +37,6 @@ app.listen(config.PORT, () => {
   console.log(`backend listening on :${config.PORT}`);
 });
 // In the background: a changed model server makes old vectors incomparable.
-reindexStaleDocuments().catch((e) => console.error("re-indexing failed (will retry on next start):", e));
+reindexStaleDocuments()
+  .then(resumePendingSummaries)
+  .catch((e) => console.error("startup maintenance failed (will retry on next start):", e));

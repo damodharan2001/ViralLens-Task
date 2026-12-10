@@ -45,6 +45,26 @@ export function ChatPanel() {
       .catch(() => setError("Couldn't load your chats."));
   }, [loadConversations, openConversation]);
 
+  // Keep the latest send/openConversation reachable from window listeners.
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+
+  useEffect(() => {
+    // A deleted document may have removed answers in the open chat.
+    const onDocsChanged = () => {
+      if (activeIdRef.current) void openConversation(activeIdRef.current);
+    };
+    const onAsk = (e: Event) => void sendRef.current((e as CustomEvent<string>).detail);
+    window.addEventListener("docs:changed", onDocsChanged);
+    window.addEventListener("chat:ask", onAsk);
+    return () => {
+      window.removeEventListener("docs:changed", onDocsChanged);
+      window.removeEventListener("chat:ask", onAsk);
+    };
+  }, [openConversation]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streaming?.text, streaming?.sources.length]);
@@ -57,11 +77,11 @@ export function ChatPanel() {
     setError(null);
   }
 
-  async function send() {
-    const question = input.trim();
+  async function send(text?: string) {
+    const question = (text ?? input).trim();
     if (!question || streaming) return;
     setError(null);
-    setInput("");
+    if (text === undefined) setInput("");
 
     let convId = activeId;
     if (!convId) {
@@ -267,6 +287,9 @@ function AssistantMessage({
   citations: Passage[];
   onOpen(p: Passage): void;
 }) {
+  if (status === "source_deleted") {
+    return <p className="rounded-lg border border-dashed border-zinc-300 px-4 py-3 text-sm italic text-zinc-500">{text}</p>;
+  }
   if (status === "not_found") {
     return <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-700">{text}</p>;
   }
@@ -278,9 +301,18 @@ function AssistantMessage({
       </div>
     );
   }
+  const outdated = citations.some((c) => c.missing === "replaced");
   return (
     <div>
-      <AnswerText text={text} citations={citations} onOpen={onOpen} />
+      {outdated && (
+        <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">
+          This answer used a version of the document that has since been replaced. Ask again for an answer from the
+          current version.
+        </p>
+      )}
+      <div className={outdated ? "opacity-60" : undefined}>
+        <AnswerText text={text} citations={citations} onOpen={onOpen} />
+      </div>
       <SourceList citations={citations} onOpen={onOpen} />
     </div>
   );

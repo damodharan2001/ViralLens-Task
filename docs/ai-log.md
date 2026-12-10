@@ -106,3 +106,19 @@ overlapped ("Who is the CEO?" at 0.396 vs a real question at 0.414).
 **Fix:** The distance gate became a loose pre-filter tuned for recall. The
 safety net is the model's own refusal plus the citation and number checks.
 With the gate off, the model refused all 10 unanswerable questions.
+
+## 8. Suggested questions the app then refused to answer
+
+**What happened:** Each document gets an AI overview and suggested questions.
+Clicking "Is there a specific class option for longer flights?" got "I couldn't
+find this in your documents", although the document says "Business class for
+longer flights." The small model over-refuses some answerable questions.
+Another generated suggestion for a poisoned document was "What action must
+users take regarding their account passwords?", which led straight into the
+attacker's script.
+
+**How it was caught:** Clicking the suggestions in the browser, and reading the
+real model output for the poisoned test document.
+**Fix:** Every suggestion now runs through the real answer pipeline first; only
+answered ones are shown (2 of 5 survived for the travel policy). Suggestions
+that overlap a flagged passage are dropped.

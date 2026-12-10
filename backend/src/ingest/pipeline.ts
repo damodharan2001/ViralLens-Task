@@ -3,6 +3,8 @@ import { currentEmbeddingSpace, embedDocuments, toVector } from "../lib/llm.js";
 import { chunkDocument, embedTextFor } from "./chunk.js";
 import { type FileKind, parseDocument } from "./parse.js";
 import { UserFacingError } from "./types.js";
+import { summarizeVersion } from "./summarize.js";
+import { findWarnings } from "./warnings.js";
 
 export type Job = {
   versionId: string;
@@ -19,6 +21,13 @@ export type Job = {
 // Trade-off: a restart loses queued jobs (see failInterruptedJobs).
 const queue: Job[] = [];
 let running = false;
+
+/** Drop queued (not yet running) jobs for a deleted document, freeing the file from memory now. */
+export function dropQueuedJobs(documentId: string): void {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (queue[i].documentId === documentId) queue.splice(i, 1);
+  }
+}
 
 export function enqueue(job: Job): void {
   queue.push(job);
@@ -43,6 +52,7 @@ export async function processJob(job: Job): Promise<void> {
     const parsed = await parseDocument(job.file, job.kind);
     const chunks = chunkDocument(parsed, job.title);
     if (!chunks.length) throw new UserFacingError("No readable text was found in this file.");
+    const warnings = findWarnings(chunks.map((c) => c.content).join("\n\n"));
     const spaceId = await currentEmbeddingSpace();
     const vectors = await embedDocuments(chunks.map((c) => c.embedText));
 
@@ -104,9 +114,10 @@ export async function processJob(job: Job): Promise<void> {
       ]);
       await c.query(
         `UPDATE document_versions
-         SET status = 'ready', is_current = true, page_count = $2, error = NULL, embedding_space_id = $3
+         SET status = 'ready', is_current = true, page_count = $2, error = NULL, embedding_space_id = $3,
+             warnings = $4, summary_status = 'pending'
          WHERE id = $1`,
-        [job.versionId, parsed.pageCount, spaceId],
+        [job.versionId, parsed.pageCount, spaceId, JSON.stringify(warnings)],
       );
       return "ready";
     });
@@ -114,6 +125,8 @@ export async function processJob(job: Job): Promise<void> {
     console.log(
       `ingest ${job.versionId}: ${outcome}, ${chunks.length} chunks in ${((Date.now() - started) / 1000).toFixed(1)}s`,
     );
+    // After it's searchable, so the overview never delays the first question.
+    if (outcome === "ready") await summarizeVersion(job.versionId);
   } catch (e) {
     const message =
       e instanceof UserFacingError ? e.message : "Processing failed because of a problem on our side. Try uploading again.";

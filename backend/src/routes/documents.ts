@@ -5,7 +5,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { pool, tx } from "../db/index.js";
 import { detectKind, SUPPORTED_TYPES } from "../ingest/parse.js";
-import { enqueue } from "../ingest/pipeline.js";
+import { dropQueuedJobs, enqueue } from "../ingest/pipeline.js";
 import { currentEmbeddingSpace } from "../lib/llm.js";
 import { requireAuth, userIdOf } from "../middleware/requireAuth.js";
 
@@ -148,6 +148,10 @@ type DocRow = {
     created_at: string;
     /** Waiting to be re-embedded for the current model server; not searchable yet. */
     reindexing: boolean;
+    summary: string | null;
+    summary_status: "pending" | "ready" | "ready_partial" | "failed" | null;
+    suggested_questions: string[];
+    warnings: { code: string; excerpt: string }[];
   }[];
 };
 
@@ -157,7 +161,9 @@ const LIST_SQL = `
       'id', v.id, 'version', v.version, 'filename', v.filename, 'status', v.status,
       'error', v.error, 'is_current', v.is_current, 'page_count', v.page_count,
       'size_bytes', v.size_bytes, 'created_at', v.created_at,
-      'reindexing', v.status = 'ready' AND v.embedding_space_id IS DISTINCT FROM $2
+      'reindexing', v.status = 'ready' AND v.embedding_space_id IS DISTINCT FROM $2,
+      'summary', v.summary, 'summary_status', v.summary_status,
+      'suggested_questions', COALESCE(v.suggested_questions, '[]'::jsonb), 'warnings', v.warnings
     ) ORDER BY v.version DESC) FILTER (WHERE v.id IS NOT NULL), '[]') AS versions
   FROM documents d
   LEFT JOIN document_versions v ON v.document_id = d.id
@@ -189,4 +195,42 @@ documentsRouter.get("/:id", async (req, res) => {
     return;
   }
   res.json({ document: rows[0] });
+});
+
+export const REDACTED_ANSWER = "This answer was removed because a document it was based on has been deleted.";
+
+/**
+ * Delete a document and everything derived from it, in one transaction:
+ * every version, chunk and embedding (ON DELETE CASCADE), and the text of
+ * any chat answer that cited it. An answer like "the allowance is 55 EUR"
+ * is the document's content; keeping it would mean the delete didn't
+ * really happen. The user's own questions are kept.
+ *
+ * A version still processing is dropped too: its job finds the document
+ * gone and stores nothing (see ingest/pipeline.ts).
+ */
+documentsRouter.delete("/:id", async (req, res) => {
+  const userId = userIdOf(req);
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(404).json({ error: "Document not found." });
+    return;
+  }
+  const result = await tx(async (c) => {
+    const { rowCount } = await c.query("DELETE FROM documents WHERE id = $1 AND user_id = $2", [id.data, userId]);
+    if (!rowCount) return null;
+    const redacted = await c.query(
+      `UPDATE messages SET content = $3, citations = '[]', status = 'source_deleted'
+       WHERE user_id = $1 AND role = 'assistant'
+         AND citations @> jsonb_build_array(jsonb_build_object('documentId', $2::text))`,
+      [userId, id.data, REDACTED_ANSWER],
+    );
+    return { redactedAnswers: redacted.rowCount ?? 0 };
+  });
+  if (!result) {
+    res.status(404).json({ error: "Document not found." });
+    return;
+  }
+  dropQueuedJobs(id.data);
+  res.json({ deleted: true, ...result });
 });

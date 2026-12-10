@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type User } from "@/lib/api";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { ChatPanel } from "@/components/ChatPanel";
+import { DeleteAccount } from "@/components/DeleteAccount";
 
 export default function Home() {
   const router = useRouter();
@@ -34,6 +35,7 @@ export default function Home() {
           <button onClick={logout} className="font-medium text-zinc-900 underline">
             Sign out
           </button>
+          <DeleteAccount />
         </div>
       </header>
       <div className="flex min-h-0 flex-1">

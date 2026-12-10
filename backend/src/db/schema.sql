@@ -95,3 +95,8 @@ ALTER TABLE document_versions
 
 -- Outcome of an assistant message: answered | not_found | unverified.
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS status text;
+
+-- Overview for documents the user didn't write: pending | ready | ready_partial | failed.
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS summary_status text;
+-- e.g. [{"code":"possible_prompt_injection","excerpt":"..."}]
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS warnings jsonb NOT NULL DEFAULT '[]';

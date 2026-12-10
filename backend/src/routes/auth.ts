@@ -74,6 +74,25 @@ authRouter.post("/logout", (_req, res) => {
   res.status(204).end();
 });
 
+/**
+ * Delete the account and everything in it: documents, chunks, embeddings,
+ * conversations and messages all cascade from the user row. Requires the
+ * password, so a stolen session alone can't wipe an account.
+ */
+authRouter.delete("/account", requireAuth, authLimiter, async (req, res) => {
+  const userId = userIdOf(req);
+  const password = z.object({ password: z.string().min(1).max(200) }).safeParse(req.body);
+  const { rows } = await pool.query<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = $1", [userId]);
+  if (!password.success || !(await verifyPassword(password.data.password, rows[0]?.password_hash ?? null))) {
+    res.status(401).json({ error: "Wrong password." });
+    return;
+  }
+  await pool.query("DELETE FROM users WHERE id = $1", [userId]);
+  const { maxAge: _maxAge, ...opts } = sessionCookieOptions;
+  res.clearCookie(SESSION_COOKIE, opts);
+  res.json({ deleted: true });
+});
+
 authRouter.get("/me", requireAuth, async (req, res) => {
   const { rows } = await pool.query("SELECT id, email FROM users WHERE id = $1", [userIdOf(req)]);
   res.json({ user: rows[0] });

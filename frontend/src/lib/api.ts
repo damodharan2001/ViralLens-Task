@@ -38,6 +38,10 @@ export type DocVersion = {
   size_bytes: number;
   created_at: string;
   reindexing: boolean;
+  summary: string | null;
+  summary_status: "pending" | "ready" | "ready_partial" | "failed" | null;
+  suggested_questions: string[];
+  warnings: { code: string; excerpt: string }[];
 };
 
 export type Doc = {
@@ -65,7 +69,7 @@ export type Passage = {
   missing: null | "deleted" | "replaced";
 };
 
-export type AnswerStatus = "answered" | "not_found" | "unverified";
+export type AnswerStatus = "answered" | "not_found" | "unverified" | "source_deleted";
 
 export type ChatMessage = {
   id: string;
@@ -127,3 +131,11 @@ export async function askQuestion(
     }
   }
 }
+
+/** Cross-component signals (documents panel <-> chat). */
+export const events = {
+  /** A document was deleted: answers based on it may have been removed. */
+  documentsChanged: () => window.dispatchEvent(new Event("docs:changed")),
+  /** Ask this question in the chat (from a suggested question). */
+  ask: (question: string) => window.dispatchEvent(new CustomEvent("chat:ask", { detail: question })),
+};
