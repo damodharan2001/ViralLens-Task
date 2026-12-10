@@ -1,0 +1,203 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError, type Doc, type UploadResult } from "@/lib/api";
+
+const ACCEPT = ".pdf,.docx,.txt,.md";
+
+type Pending = { file: File; existing: { id: string; title: string } };
+
+export function DocumentsPanel() {
+  const [docs, setDocs] = useState<Doc[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const { documents } = await api<{ documents: Doc[] }>("/api/documents");
+      setDocs(documents);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't load your documents.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Poll while anything is processing.
+  const processing = docs?.some((d) => d.versions.some((v) => v.status === "processing"));
+  useEffect(() => {
+    if (!processing) return;
+    const t = setInterval(load, 2000);
+    return () => clearInterval(t);
+  }, [processing, load]);
+
+  async function upload(file: File, opts: { documentId?: string; asNew?: boolean } = {}) {
+    setError(null);
+    setNotice(null);
+    setUploading(true);
+    const form = new FormData();
+    form.append("file", file);
+    if (opts.documentId) form.append("documentId", opts.documentId);
+    if (opts.asNew) form.append("asNew", "true");
+    try {
+      const res = await api<UploadResult>("/api/documents", { method: "POST", body: form });
+      if ("unchanged" in res) setNotice(`"${file.name}" is identical to the current version. Nothing changed.`);
+      await load();
+    } catch (e) {
+      if (e instanceof ApiError && e.body.code === "possible_new_version") {
+        setPending({ file, existing: e.body.existingDocument as Pending["existing"] });
+      } else {
+        setError(e instanceof ApiError ? e.message : "Upload failed. Try again.");
+      }
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function onFiles(files: FileList | null) {
+    const file = files?.[0];
+    if (file) void upload(file);
+    if (inputRef.current) inputRef.current.value = "";
+  }
+
+  return (
+    <section className="flex h-full flex-col">
+      <div className="border-b border-zinc-200 p-4">
+        <h2 className="mb-3 text-sm font-semibold text-zinc-900">Your documents</h2>
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            onFiles(e.dataTransfer.files);
+          }}
+          className={`rounded-lg border-2 border-dashed p-4 text-center text-sm transition ${
+            dragging ? "border-zinc-900 bg-zinc-100" : "border-zinc-300"
+          }`}
+        >
+          <button
+            onClick={() => inputRef.current?.click()}
+            disabled={uploading}
+            className="rounded-md bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+          >
+            {uploading ? "Uploading…" : "Upload a file"}
+          </button>
+          <p className="mt-2 text-xs text-zinc-500">or drop it here. PDF, Word, .txt or .md</p>
+          <input ref={inputRef} type="file" accept={ACCEPT} className="hidden" onChange={(e) => onFiles(e.target.files)} />
+        </div>
+
+        {pending && (
+          <div role="dialog" className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">
+            <p className="text-amber-900">
+              You already have <strong>{pending.existing.title}</strong>. Is <strong>{pending.file.name}</strong> a newer
+              version of it?
+            </p>
+            <p className="mt-1 text-xs text-amber-800">
+              A new version replaces the old one: answers will only use the new file.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                className="rounded bg-zinc-900 px-2.5 py-1 text-white"
+                onClick={() => {
+                  const p = pending;
+                  setPending(null);
+                  void upload(p.file, { documentId: p.existing.id });
+                }}
+              >
+                Yes, replace it
+              </button>
+              <button
+                className="rounded border border-zinc-300 bg-white px-2.5 py-1"
+                onClick={() => {
+                  const p = pending;
+                  setPending(null);
+                  void upload(p.file, { asNew: true });
+                }}
+              >
+                No, keep both
+              </button>
+              <button className="px-2.5 py-1 text-zinc-600 underline" onClick={() => setPending(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+        {error && <p role="alert" className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        {notice && <p className="mt-3 rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-700">{notice}</p>}
+      </div>
+
+      <ul className="flex-1 divide-y divide-zinc-100 overflow-y-auto">
+        {docs === null && <li className="p-4 text-sm text-zinc-500">Loading…</li>}
+        {docs?.length === 0 && (
+          <li className="p-4 text-sm text-zinc-500">No documents yet. Upload one to start asking questions.</li>
+        )}
+        {docs?.map((d) => <DocumentRow key={d.id} doc={d} />)}
+      </ul>
+    </section>
+  );
+}
+
+function DocumentRow({ doc }: { doc: Doc }) {
+  const current = doc.versions.find((v) => v.is_current);
+  const latest = doc.versions[0];
+  const newerProcessing = latest && latest.status === "processing" && latest !== current;
+  const latestFailed = latest && latest.status === "failed";
+
+  return (
+    <li className="p-4">
+      <div className="flex items-start justify-between gap-2">
+        <p className="truncate text-sm font-medium text-zinc-900" title={doc.title}>
+          {doc.title}
+        </p>
+        {current && <span className="shrink-0 text-xs text-zinc-500">v{current.version}</span>}
+      </div>
+      <p className="mt-0.5 text-xs text-zinc-500">
+        {current
+          ? [current.page_count ? `${current.page_count} pages` : null, formatSize(current.size_bytes)]
+              .filter(Boolean)
+              .join(" · ")
+          : null}
+      </p>
+
+      {latest?.status === "processing" && (
+        <Badge tone="blue">
+          {newerProcessing && current
+            ? `Processing v${latest.version}. Answers use v${current.version} until it's ready.`
+            : "Processing… usually under a minute"}
+        </Badge>
+      )}
+      {latestFailed && (
+        <Badge tone="red">
+          {current ? `v${latest.version} failed: ` : ""}
+          {latest.error}
+          {current ? ` Answers still use v${current.version}.` : ""}
+        </Badge>
+      )}
+      {current && latest === current && <Badge tone="green">Ready</Badge>}
+    </li>
+  );
+}
+
+function Badge({ tone, children }: { tone: "blue" | "red" | "green"; children: React.ReactNode }) {
+  const cls = {
+    blue: "bg-blue-50 text-blue-800",
+    red: "bg-red-50 text-red-800",
+    green: "bg-emerald-50 text-emerald-800",
+  }[tone];
+  return <p className={`mt-2 rounded px-2 py-1 text-xs ${cls}`}>{children}</p>;
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

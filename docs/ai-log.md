@@ -31,3 +31,18 @@ signup.
 an app error. `curl -v` showed the Origin header was never sent.
 **Lesson:** A test result is only as good as the test; re-ran the duplicate check
 correctly (409 for the same email in any case or with extra spaces).
+
+## 3. Chunker tests passed while chunks had the wrong section headings
+
+**What happened:** The chunker and its tests were written together, and all 10
+tests passed on the first run. Printing the actual chunks showed that when a
+short section was merged with the next one, only the first section's heading
+was kept. The intro text of "4. Regional public holidays" ended up under
+"3. Parental leave", so a citation would point to the wrong section.
+
+**Why the tests missed it:** They checked tables and sizes, not headings: the
+tests encoded the same assumptions as the code.
+
+**How it was caught:** A first-run pass made me suspicious, so I read the real
+output instead of trusting it. Wrote two tests that failed on the bug, then
+fixed it so each section's heading is written where that section starts.

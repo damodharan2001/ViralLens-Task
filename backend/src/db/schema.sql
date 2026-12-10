@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   page_start  int,
   page_end    int,
   content     text NOT NULL,
-  embedding   vector(1536) NOT NULL,
+  embedding   vector(768) NOT NULL, -- = EMBEDDING_DIM in config.ts
   tsv         tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED
 );
 CREATE INDEX IF NOT EXISTS chunks_user_idx ON chunks(user_id);

@@ -11,6 +11,31 @@ services:
       interval: 2s
       retries: 30
 
+  # Free, open-source models served locally; no API key.
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      # Ollama's OpenAI-compatible API can't set the context window per
+      # request, and the default is small enough to silently cut off
+      # retrieved chunks. Set it server-side instead.
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_KEEP_ALIVE: "30m"
+    volumes: [ollama:/root/.ollama]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 3s
+      retries: 40
+
+  # One-off: download the models (first run only; cached in the volume).
+  models:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["sh", "-c", "ollama pull ${EMBEDDING_MODEL:-nomic-embed-text} && ollama pull ${CHAT_MODEL:-qwen2.5:3b}"]
+    depends_on:
+      ollama: { condition: service_healthy }
+    restart: "no"
+
   backend:
     build: ./backend
     env_file: .env
@@ -20,6 +45,7 @@ services:
     ports: ["${BACKEND_PORT:-4000}:4000"]
     depends_on:
       db: { condition: service_healthy }
+      models: { condition: service_completed_successfully }
 
   frontend:
     build:
@@ -31,3 +57,4 @@ services:
 
 volumes:
   pgdata:
+  ollama:
