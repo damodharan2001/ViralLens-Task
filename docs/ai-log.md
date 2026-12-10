@@ -122,3 +122,17 @@ real model output for the poisoned test document.
 **Fix:** Every suggestion now runs through the real answer pipeline first; only
 answered ones are shown (2 of 5 survived for the travel policy). Suggestions
 that overlap a flagged passage are dropped.
+
+## 9. "What is the document?" was refused
+
+**What happened:** The first question asked of a real uploaded document was
+"what is the document", and the app said it couldn't find the answer. Search
+had found the right passages, but the model refused: no sentence in the
+document says "this document is…". The 18-question eval had no
+whole-document questions, so it never caught this.
+
+**How it was caught:** The user tried it in the app.
+**Fix:** Whole-document questions are detected (tested against look-alikes such
+as "what does the document say about deletion?") and answered from each
+document's opening passages; uncited summaries of those passages are allowed,
+with the number check still applied. Two such questions were added to the eval.

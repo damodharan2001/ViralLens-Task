@@ -18,7 +18,7 @@ const queryPrefix = usesNomicPrefixes ? "search_query: " : "";
 
 const BATCH = 32;
 
-async function embed(inputs: string[]): Promise<number[][]> {
+async function embed(inputs: string[], onProgress?: (done: number, total: number) => void): Promise<number[][]> {
   const out: number[][] = [];
   for (let i = 0; i < inputs.length; i += BATCH) {
     const res = await llm.embeddings.create({
@@ -36,11 +36,13 @@ async function embed(inputs: string[]): Promise<number[][]> {
       }
     }
     out.push(...batch);
+    onProgress?.(out.length, inputs.length);
   }
   return out;
 }
 
-export const embedDocuments = (texts: string[]) => embed(texts.map((t) => docPrefix + t));
+export const embedDocuments = (texts: string[], onProgress?: (done: number, total: number) => void) =>
+  embed(texts.map((t) => docPrefix + t), onProgress);
 export const embedQuery = async (text: string) => (await embed([queryPrefix + text]))[0];
 
 /** pgvector literal: '[0.1,0.2,...]' */

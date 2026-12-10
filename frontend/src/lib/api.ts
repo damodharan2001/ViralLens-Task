@@ -42,6 +42,11 @@ export type DocVersion = {
   summary_status: "pending" | "ready" | "ready_partial" | "failed" | null;
   suggested_questions: string[];
   warnings: { code: string; excerpt: string }[];
+  /** While processing: which step it's on. */
+  stage: "queued" | "reading" | "indexing" | "finishing" | null;
+  progress: { done?: number; total?: number };
+  chunk_count: number | null;
+  table_count: number | null;
 };
 
 export type Doc = {

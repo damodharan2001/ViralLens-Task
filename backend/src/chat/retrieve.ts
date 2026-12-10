@@ -1,4 +1,4 @@
-import { tx } from "../db/index.js";
+import { pool, tx } from "../db/index.js";
 import { currentEmbeddingSpace, embedQuery, toVector } from "../lib/llm.js";
 
 export type RetrievedChunk = {
@@ -106,4 +106,53 @@ export async function retrieve(
       score: Number(r.score),
     }));
   });
+}
+
+/**
+ * The first passages of the user's most recent searchable documents, for
+ * questions about a document as a whole ("what is this document?").
+ * Similarity search is the wrong tool there: it matches the words "the
+ * document", not the content that describes what the document is.
+ */
+export async function openingPassages(
+  userId: string,
+  opts: { documentIds?: string[]; perDocument?: number; maxDocuments?: number } = {},
+): Promise<RetrievedChunk[]> {
+  const spaceId = await currentEmbeddingSpace();
+  const { rows } = await pool.query<{
+    id: string;
+    document_id: string;
+    title: string;
+    version: number;
+    page_start: number | null;
+    page_end: number | null;
+    content: string;
+  }>(
+    `WITH docs AS (
+       SELECT d.id, d.title, v.id AS version_id, v.version
+       FROM documents d
+       JOIN document_versions v ON v.document_id = d.id AND v.is_current AND v.status = 'ready'
+         AND v.embedding_space_id = $2
+       WHERE d.user_id = $1 AND ($3::uuid[] IS NULL OR d.id = ANY($3))
+       ORDER BY v.created_at DESC
+       LIMIT $4
+     )
+     SELECT c.id, c.document_id, docs.title, docs.version, c.page_start, c.page_end, c.content
+     FROM docs JOIN chunks c ON c.version_id = docs.version_id
+     WHERE c.chunk_index < $5
+     ORDER BY docs.version_id, c.chunk_index`,
+    [userId, spaceId, opts.documentIds?.length ? opts.documentIds : null, opts.maxDocuments ?? 3, opts.perDocument ?? 2],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    documentId: r.document_id,
+    title: r.title,
+    version: r.version,
+    pageStart: r.page_start,
+    pageEnd: r.page_end,
+    content: r.content,
+    distance: 0,
+    keywordHit: false,
+    score: 1,
+  }));
 }

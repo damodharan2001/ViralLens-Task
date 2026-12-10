@@ -107,3 +107,11 @@ CREATE TABLE IF NOT EXISTS app_secrets (
   value      text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Live progress while processing, so the UI can say exactly what's happening.
+-- stage: queued | reading | indexing | finishing (status says when it's done).
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS stage text;
+-- e.g. {"done": 12, "total": 40}
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS progress jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS chunk_count int;
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS table_count int;

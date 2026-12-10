@@ -46,15 +46,45 @@ async function drain(): Promise<void> {
   }
 }
 
+/**
+ * Record what step a version is on, for the UI. Throttled: a 300-page PDF
+ * shouldn't mean 300 writes. Stage changes are always written.
+ */
+function progressReporter(versionId: string) {
+  let lastStage = "";
+  let lastWrite = 0;
+  return (stage: "reading" | "indexing" | "finishing", done?: number, total?: number) => {
+    const now = Date.now();
+    if (stage === lastStage && now - lastWrite < 500 && done !== total) return;
+    lastStage = stage;
+    lastWrite = now;
+    void pool
+      .query("UPDATE document_versions SET stage = $2, progress = $3 WHERE id = $1 AND status = 'processing'", [
+        versionId,
+        stage,
+        JSON.stringify(done === undefined ? {} : { done, total }),
+      ])
+      .catch(() => {}); // progress is cosmetic; never fail the job over it
+  };
+}
+
 export async function processJob(job: Job): Promise<void> {
   const started = Date.now();
+  const report = progressReporter(job.versionId);
   try {
-    const parsed = await parseDocument(job.file, job.kind);
+    report("reading");
+    const parsed = await parseDocument(job.file, job.kind, (done, total) => report("reading", done, total));
     const chunks = chunkDocument(parsed, job.title);
     if (!chunks.length) throw new UserFacingError("No readable text was found in this file.");
+    const tableCount = parsed.pages.reduce((n, p) => n + p.blocks.filter((b) => b.kind === "table").length, 0);
     const warnings = findWarnings(chunks.map((c) => c.content).join("\n\n"));
     const spaceId = await currentEmbeddingSpace();
-    const vectors = await embedDocuments(chunks.map((c) => c.embedText));
+    report("indexing", 0, chunks.length);
+    const vectors = await embedDocuments(
+      chunks.map((c) => c.embedText),
+      (done, total) => report("indexing", done, total),
+    );
+    report("finishing");
 
     const outcome = await tx(async (c) => {
       // Serialise version switches per document.
@@ -115,9 +145,10 @@ export async function processJob(job: Job): Promise<void> {
       await c.query(
         `UPDATE document_versions
          SET status = 'ready', is_current = true, page_count = $2, error = NULL, embedding_space_id = $3,
-             warnings = $4, summary_status = 'pending'
+             warnings = $4, summary_status = 'pending', stage = NULL, progress = '{}',
+             chunk_count = $5, table_count = $6
          WHERE id = $1`,
-        [job.versionId, parsed.pageCount, spaceId, JSON.stringify(warnings)],
+        [job.versionId, parsed.pageCount, spaceId, JSON.stringify(warnings), chunks.length, tableCount],
       );
       return "ready";
     });

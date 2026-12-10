@@ -32,10 +32,12 @@ function isProbablyText(buf: Buffer): boolean {
   return bad / Math.max(1, s.length) < 0.01;
 }
 
-export async function parseDocument(buf: Buffer, kind: FileKind): Promise<ParsedDocument> {
+export type PageProgress = (done: number, total: number) => void;
+
+export async function parseDocument(buf: Buffer, kind: FileKind, onPage?: PageProgress): Promise<ParsedDocument> {
   switch (kind) {
     case "pdf":
-      return parsePdf(buf);
+      return parsePdf(buf, onPage);
     case "docx":
       return parseDocx(buf);
     case "txt":
@@ -48,7 +50,7 @@ export async function parseDocument(buf: Buffer, kind: FileKind): Promise<Parsed
 
 type Item = { str: string; x: number; y: number; w: number; size: number };
 
-export async function parsePdf(buf: Buffer): Promise<ParsedDocument> {
+export async function parsePdf(buf: Buffer, onPage?: PageProgress): Promise<ParsedDocument> {
   const task = getDocument({
     data: new Uint8Array(buf),
     // pdfjs 5 removed `isEvalSupported`: it no longer evaluates code from
@@ -85,6 +87,7 @@ export async function parsePdf(buf: Buffer): Promise<ParsedDocument> {
       totalChars += items.reduce((n, i) => n + i.str.length, 0);
       pages.push({ page: p, blocks: layoutToBlocks(items) });
       page.cleanup();
+      onPage?.(p, pdf.numPages);
     }
   } finally {
     await task.destroy();

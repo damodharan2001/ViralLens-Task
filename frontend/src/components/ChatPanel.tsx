@@ -8,13 +8,21 @@ import {
   type AnswerStatus,
   type ChatMessage,
   type Conversation,
+  type Doc,
   type Passage,
 } from "@/lib/api";
 import { PassageText } from "./PassageText";
+import { currentVersion, isSearchable, type DocumentsState } from "@/lib/useDocuments";
 
 type Streaming = { question: string; sources: Passage[]; text: string };
 
-export function ChatPanel() {
+export function ChatPanel({ documents }: { documents: DocumentsState }) {
+  const { docs, justReady, dismissReady } = documents;
+  const searchable = (docs ?? []).filter(isSearchable);
+  const processing = (docs ?? []).filter(
+    (d) => !isSearchable(d) && d.versions[0]?.status === "processing",
+  );
+  const canAsk = searchable.length > 0;
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -79,9 +87,10 @@ export function ChatPanel() {
 
   async function send(text?: string) {
     const question = (text ?? input).trim();
-    if (!question || streaming) return;
+    if (!question || streaming || !canAsk) return;
     setError(null);
     if (text === undefined) setInput("");
+    dismissReady();
 
     let convId = activeId;
     if (!convId) {
@@ -172,14 +181,12 @@ export function ChatPanel() {
 
         <div className="flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-2xl space-y-6">
-            {!messages.length && !streaming && (
-              <div className="pt-16 text-center text-zinc-500">
-                <p className="text-base font-medium text-zinc-700">Ask a question about your documents</p>
-                <p className="mt-1 text-sm">
-                  Answers come only from your documents, with a link to every source. If the answer isn&apos;t in
-                  them, you&apos;ll be told so.
-                </p>
-              </div>
+            {justReady.length > 0 && (
+              <ReadyBanner docs={justReady} onAsk={(q) => void send(q)} onDismiss={dismissReady} />
+            )}
+
+            {!messages.length && !streaming && !justReady.length && (
+              <EmptyState docs={docs} searchable={searchable} processing={processing} onAsk={(q) => void send(q)} />
             )}
 
             {messages.map((m) =>
@@ -227,6 +234,7 @@ export function ChatPanel() {
           }}
           className="border-t border-zinc-200 bg-white p-4"
         >
+          <StatusLine docs={docs} searchable={searchable} processing={processing} />
           <div className="mx-auto flex max-w-2xl items-end gap-2">
             <textarea
               value={input}
@@ -239,8 +247,15 @@ export function ChatPanel() {
               }}
               rows={2}
               maxLength={2000}
-              placeholder="Ask about your documents…"
-              className="flex-1 resize-none rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
+              disabled={!canAsk}
+              placeholder={
+                canAsk
+                  ? "Ask about your documents…"
+                  : processing.length
+                    ? "You can ask as soon as your document is ready…"
+                    : "Upload a document to start asking questions"
+              }
+              className="flex-1 resize-none rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 disabled:cursor-not-allowed disabled:bg-zinc-50"
             />
             {streaming ? (
               <button
@@ -253,7 +268,7 @@ export function ChatPanel() {
             ) : (
               <button
                 type="submit"
-                disabled={!input.trim()}
+                disabled={!input.trim() || !canAsk}
                 className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
               >
                 Ask
@@ -404,4 +419,121 @@ function sourceLabel(c: Passage, withTitle = true): string {
   const pages =
     c.pageStart === null ? null : c.pageStart === c.pageEnd ? `page ${c.pageStart}` : `pages ${c.pageStart}–${c.pageEnd}`;
   return [withTitle ? c.title : null, `v${c.version}`, pages].filter(Boolean).join(" · ");
+}
+
+/** One line above the question box: what you can ask about right now. */
+function StatusLine({ docs, searchable, processing }: { docs: Doc[] | null; searchable: Doc[]; processing: Doc[] }) {
+  if (docs === null) return null;
+  let text: React.ReactNode;
+  let tone: string;
+  if (searchable.length) {
+    const names = searchable.map((d) => d.title);
+    tone = "text-emerald-800";
+    text = (
+      <>
+        <span aria-hidden>●</span> Ready: answers come from{" "}
+        {names.length <= 2 ? <strong>{names.join(" and ")}</strong> : <strong>{names.length} documents</strong>}
+        {processing.length > 0 && <span className="text-blue-800"> · {processing.length} more processing</span>}
+      </>
+    );
+  } else if (processing.length) {
+    tone = "text-blue-800";
+    text = (
+      <>
+        <span aria-hidden className="inline-block animate-pulse">●</span> Processing{" "}
+        <strong>{processing.map((d) => d.title).join(", ")}</strong>. You can ask as soon as it&apos;s ready.
+      </>
+    );
+  } else {
+    tone = "text-zinc-500";
+    text = docs.length
+      ? "None of your documents could be processed. Upload another file to start."
+      : "No documents yet. Upload one on the left to start.";
+  }
+  return (
+    <p className={`mx-auto mb-2 max-w-2xl text-xs ${tone}`} aria-live="polite">
+      {text}
+    </p>
+  );
+}
+
+function EmptyState({
+  docs,
+  searchable,
+  processing,
+  onAsk,
+}: {
+  docs: Doc[] | null;
+  searchable: Doc[];
+  processing: Doc[];
+  onAsk(q: string): void;
+}) {
+  if (docs === null) return null;
+  const starters = searchable
+    .flatMap((d) => (currentVersion(d)?.suggested_questions ?? []).slice(0, 2))
+    .slice(0, 4);
+  return (
+    <div className="pt-12 text-center text-zinc-500">
+      {searchable.length ? (
+        <>
+          <p className="text-base font-medium text-zinc-800">Ask a question about your documents</p>
+          <p className="mt-1 text-sm">
+            Answers come only from your documents, with a link to every source. If the answer isn&apos;t in them,
+            you&apos;ll be told so.
+          </p>
+          {starters.length > 0 && <Starters questions={starters} onAsk={onAsk} />}
+        </>
+      ) : processing.length ? (
+        <>
+          <p className="text-base font-medium text-zinc-800">Getting your document ready…</p>
+          <p className="mt-1 text-sm">
+            Follow the steps on the left. As soon as it says <strong>Ready to ask</strong>, type your question below.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="text-base font-medium text-zinc-800">Start by uploading a document</p>
+          <p className="mt-1 text-sm">PDF, Word, .txt or .md. Then ask questions about it in plain language.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReadyBanner({ docs, onAsk, onDismiss }: { docs: Doc[]; onAsk(q: string): void; onDismiss(): void }) {
+  const questions = docs.flatMap((d) => currentVersion(d)?.suggested_questions ?? []).slice(0, 4);
+  const stillChecking = docs.some((d) => currentVersion(d)?.summary_status === "pending");
+  return (
+    <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-sm font-medium text-emerald-900">
+          ✓ {docs.map((d) => d.title).join(", ")} {docs.length === 1 ? "is" : "are"} ready. Ask anything below.
+        </p>
+        <button onClick={onDismiss} aria-label="Dismiss" className="text-emerald-700 hover:text-emerald-900">
+          ✕
+        </button>
+      </div>
+      {questions.length > 0 ? (
+        <Starters questions={questions} onAsk={onAsk} align="left" />
+      ) : stillChecking ? (
+        <p className="mt-1 text-xs text-emerald-800">Finding example questions it can answer…</p>
+      ) : null}
+    </div>
+  );
+}
+
+function Starters({ questions, onAsk, align = "center" }: { questions: string[]; onAsk(q: string): void; align?: "center" | "left" }) {
+  return (
+    <div className={`mt-3 flex flex-wrap gap-2 ${align === "center" ? "justify-center" : ""}`}>
+      {questions.map((q) => (
+        <button
+          key={q}
+          onClick={() => onAsk(q)}
+          className="rounded-full border border-zinc-300 bg-white px-3 py-1 text-left text-xs text-zinc-800 hover:border-zinc-900"
+        >
+          {q}
+        </button>
+      ))}
+    </div>
+  );
 }

@@ -1,43 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, events, type Doc, type UploadResult } from "@/lib/api";
+import { useRef, useState } from "react";
+import { api, ApiError, events, type Doc, type DocVersion, type UploadResult } from "@/lib/api";
 
 const ACCEPT = ".pdf,.docx,.txt,.md";
 
 type Pending = { file: File; existing: { id: string; title: string } };
 
-export function DocumentsPanel() {
-  const [docs, setDocs] = useState<Doc[] | null>(null);
+export function DocumentsPanel({ docs, loadError, reload }: { docs: Doc[] | null; loadError: string | null; reload(): Promise<void> }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const { documents } = await api<{ documents: Doc[] }>("/api/documents");
-      setDocs(documents);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't load your documents.");
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // Poll while anything is processing.
-  const processing = docs?.some((d) =>
-    d.versions.some((v) => v.status === "processing" || v.reindexing || (v.is_current && v.summary_status === "pending")),
-  );
-  useEffect(() => {
-    if (!processing) return;
-    const t = setInterval(load, 2000);
-    return () => clearInterval(t);
-  }, [processing, load]);
+  const load = reload;
 
   async function upload(file: File, opts: { documentId?: string; asNew?: boolean } = {}) {
     setError(null);
@@ -134,7 +111,11 @@ export function DocumentsPanel() {
             </div>
           </div>
         )}
-        {error && <p role="alert" className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        {(error ?? loadError) && (
+          <p role="alert" className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error ?? loadError}
+          </p>
+        )}
         {notice && <p className="mt-3 rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-700">{notice}</p>}
       </div>
 
@@ -187,34 +168,26 @@ function DocumentRow({ doc, onDeleted }: { doc: Doc; onDeleted(): void }) {
         {current && <span className="shrink-0 text-xs text-zinc-500">v{current.version}</span>}
       </button>
       <p className="mt-0.5 pl-4 text-xs text-zinc-500">
-        {current
-          ? [current.page_count ? `${current.page_count} pages` : null, formatSize(current.size_bytes)]
-              .filter(Boolean)
-              .join(" · ")
-          : null}
+        {(current ?? latest) ? `${(current ?? latest).filename} · ${formatSize((current ?? latest).size_bytes)}` : null}
       </p>
 
-      {warnings.length > 0 && (
-        <Badge tone="amber">Contains text addressed to an AI. Expand to see it.</Badge>
-      )}
       {latest?.status === "processing" && (
-        <Badge tone="blue">
-          {newerProcessing && current
-            ? `Processing v${latest.version}. Answers use v${current.version} until it's ready.`
-            : "Processing… usually under a minute"}
-        </Badge>
+        <ProcessingSteps version={latest} replacing={newerProcessing && current ? current.version : null} />
       )}
       {latestFailed && (
         <Badge tone="red">
-          {current ? `v${latest.version} failed: ` : ""}
+          {current ? `v${latest.version} couldn't be processed: ` : "Couldn't process this file: "}
           {latest.error}
           {current ? ` Answers still use v${current.version}.` : ""}
         </Badge>
       )}
       {current?.reindexing && (
-        <Badge tone="blue">Re-indexing for the current AI model. Not searchable for a moment.</Badge>
+        <Badge tone="blue">Re-indexing for the current AI model. Searchable again in a moment.</Badge>
       )}
-      {current && latest === current && !current.reindexing && !expanded && <Badge tone="green">Ready</Badge>}
+      {current && current.status === "ready" && !current.reindexing && <ReadyLine version={current} />}
+      {warnings.length > 0 && (
+        <Badge tone="amber">Contains text addressed to an AI. Expand to see it.</Badge>
+      )}
 
       {expanded && (
         <div className="mt-3 space-y-3 pl-4 text-xs">
@@ -259,6 +232,85 @@ function DocumentRow({ doc, onDeleted }: { doc: Doc; onDeleted(): void }) {
         </div>
       )}
     </li>
+  );
+}
+
+const STEPS = ["Read pages", "Index for search", "Ready to ask"] as const;
+
+/** Step-by-step progress for a version that's being processed. */
+function ProcessingSteps({ version, replacing }: { version: DocVersion; replacing: number | null }) {
+  const { stage, progress } = version;
+  const step = stage === "indexing" || stage === "finishing" ? 1 : 0;
+  const done = progress.done ?? 0;
+  const total = progress.total ?? 0;
+  const pct =
+    stage === "finishing" ? 100 : total ? Math.round((done / total) * 100) : stage === "queued" || !stage ? 0 : 5;
+  const detail =
+    stage === "queued" || !stage
+      ? "Waiting to start…"
+      : stage === "reading"
+        ? total
+          ? `Reading page ${done} of ${total}…`
+          : "Reading the file…"
+        : stage === "indexing"
+          ? total
+            ? `Indexing section ${done} of ${total}…`
+            : "Indexing…"
+          : "Saving…";
+
+  return (
+    <div className="mt-2 rounded-md border border-blue-100 bg-blue-50/60 p-2" aria-live="polite">
+      <ol className="flex items-center gap-1 text-[11px]">
+        {STEPS.map((label, i) => (
+          <li key={label} className="flex items-center gap-1">
+            <span
+              className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold ${
+                i < step
+                  ? "bg-blue-600 text-white"
+                  : i === step
+                    ? "border-2 border-blue-600 text-blue-700"
+                    : "border border-zinc-300 text-zinc-400"
+              }`}
+            >
+              {i < step ? "✓" : i + 1}
+            </span>
+            <span className={i === step ? "font-medium text-blue-900" : i < step ? "text-blue-800" : "text-zinc-400"}>
+              {label}
+            </span>
+            {i < STEPS.length - 1 && <span className="mx-0.5 text-zinc-300">›</span>}
+          </li>
+        ))}
+      </ol>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-100">
+        <div className="h-full rounded-full bg-blue-600 transition-all duration-500" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="mt-1 text-[11px] text-blue-900">{detail}</p>
+      {replacing !== null && (
+        <p className="mt-1 text-[11px] text-blue-800">
+          This is v{version.version}. Answers keep using v{replacing} until it&apos;s ready.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The "you can ask now" state, with what was found in the file. */
+function ReadyLine({ version }: { version: DocVersion }) {
+  const facts = [
+    version.page_count ? `${version.page_count} page${version.page_count === 1 ? "" : "s"}` : null,
+    version.chunk_count ? `${version.chunk_count} section${version.chunk_count === 1 ? "" : "s"}` : null,
+    version.table_count ? `${version.table_count} table${version.table_count === 1 ? "" : "s"}` : null,
+  ].filter(Boolean);
+  return (
+    <div className="mt-2 rounded-md bg-emerald-50 px-2 py-1.5 text-xs text-emerald-900">
+      <p className="font-medium">✓ Ready to ask</p>
+      {facts.length > 0 && <p className="text-emerald-800">Read {facts.join(" · ")}</p>}
+      {(version.summary_status === "pending" || version.summary_status === null) && (
+        <p className="text-emerald-700">
+          {version.summary ? "Finding example questions… (you can ask now)" : "Writing an overview… (you can ask now)"}
+        </p>
+      )}
+    </div>
   );
 }
 

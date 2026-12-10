@@ -3,6 +3,7 @@ import {
   citedNumbers,
   formatSources,
   hasSubstance,
+  isOverviewQuestion,
   passesGate,
   removeUnsupportedNumbers,
   stripInvalidCitations,
@@ -116,5 +117,38 @@ describe("number grounding", () => {
   it("leaves answers without numbers alone", () => {
     const r = removeUnsupportedNumbers("Contact the People team [1].", ["Contact the People team."], "who?");
     expect(r).toEqual({ text: "Contact the People team [1].", removed: 0 });
+  });
+});
+
+describe("questions about the whole document", () => {
+  it("recognises them", () => {
+    for (const q of [
+      "what is the document",
+      "What's this file about?",
+      "what are these documents",
+      "what is it about?",
+      "Summarize the document",
+      "summarise this please",
+      "give me a summary",
+      "tl;dr",
+      "Tell me about this document",
+      "describe the report",
+      "What does the policy cover?",
+    ]) {
+      expect(isOverviewQuestion(q), q).toBe(true);
+    }
+  });
+
+  it("leaves questions about something in the document alone", () => {
+    for (const q of [
+      "what is the meal allowance in the document?",
+      "What is the deadline?",
+      "what does the document say about deletion?",
+      "summarize the parental leave rules for secondary carers in Germany",
+      "Who is the CEO?",
+      "what is the policy on overtime?",
+    ]) {
+      expect(isOverviewQuestion(q), q).toBe(false);
+    }
   });
 });

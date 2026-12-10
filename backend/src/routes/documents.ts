@@ -114,10 +114,10 @@ documentsRouter.post("/", receiveFile, async (req, res) => {
     }
 
     const { rows } = await c.query<{ id: string; version: number }>(
-      `INSERT INTO document_versions (document_id, user_id, version, filename, mime_type, size_bytes, sha256)
+      `INSERT INTO document_versions (document_id, user_id, version, filename, mime_type, size_bytes, sha256, stage)
        VALUES ($1, $2,
          (SELECT COALESCE(MAX(version), 0) + 1 FROM document_versions WHERE document_id = $1),
-         $3, $4, $5, $6)
+         $3, $4, $5, $6, 'queued')
        RETURNING id, version`,
       [docId, userId, filename, SUPPORTED_TYPES[kind], file.size, sha256],
     );
@@ -152,6 +152,10 @@ type DocRow = {
     summary_status: "pending" | "ready" | "ready_partial" | "failed" | null;
     suggested_questions: string[];
     warnings: { code: string; excerpt: string }[];
+    stage: "queued" | "reading" | "indexing" | "finishing" | null;
+    progress: { done?: number; total?: number };
+    chunk_count: number | null;
+    table_count: number | null;
   }[];
 };
 
@@ -163,7 +167,8 @@ const LIST_SQL = `
       'size_bytes', v.size_bytes, 'created_at', v.created_at,
       'reindexing', v.status = 'ready' AND v.embedding_space_id IS DISTINCT FROM $2,
       'summary', v.summary, 'summary_status', v.summary_status,
-      'suggested_questions', COALESCE(v.suggested_questions, '[]'::jsonb), 'warnings', v.warnings
+      'suggested_questions', COALESCE(v.suggested_questions, '[]'::jsonb), 'warnings', v.warnings,
+      'stage', v.stage, 'progress', v.progress, 'chunk_count', v.chunk_count, 'table_count', v.table_count
     ) ORDER BY v.version DESC) FILTER (WHERE v.id IS NOT NULL), '[]') AS versions
   FROM documents d
   LEFT JOIN document_versions v ON v.document_id = d.id

@@ -97,7 +97,10 @@ position, wide horizontal gaps become table cells, larger text becomes
 headings. Word files keep their tables through mammoth's HTML output. Chunks
 carry their section heading and page range, and are embedded with the
 document title for context. Processing happens in a background queue; the
-upload returns immediately and the UI shows progress.
+upload returns immediately, and the UI shows each step as it happens (read
+pages, index for search, ready to ask) with live counts, then what was found
+(pages, sections, tables). The question box stays disabled, with a reason,
+until at least one document is ready.
 
 **Answering** (`backend/src/chat/`). Retrieval runs a vector search and a
 Postgres full-text search over the user's current versions and merges them
@@ -105,7 +108,10 @@ with reciprocal rank fusion. Vector search finds meaning ("time off for a new
 baby"); keyword search finds exact codes, names and figures that embeddings
 blur. Up to 4 relevant passages go to the model inside `<source>` tags that
 document text can't close. The answer streams to the browser, then passes the
-checks above before it's saved.
+checks above before it's saved. Questions about a document as a whole ("what is
+this document?", "summarize it") are detected and answered from each
+document's opening passages instead: similarity search matches the words "the
+document", not what describes it.
 
 **Code map**
 
@@ -226,18 +232,19 @@ marked failed ("upload it again") rather than resumed.
 
 | Suite | What it covers | Result |
 |---|---|---|
-| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling | 36/36 |
+| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling, whole-document question detection | 38/38 |
 | `bash backend/test/e2e-upload.sh` | Upload, versioning, user isolation, bad files, size limit, retrieval sanity | 27/27 |
 | `bash backend/test/e2e-delete.sh` | Deletion leaves no trace in the database, answer redaction, delete mid-processing, account deletion, overviews, warnings | 26/26 |
-| `cd backend && npx tsx test/eval.ts` | Answer quality against the real model: 18 questions with known outcomes | 13/18, stable across runs |
+| `cd backend && npx tsx test/eval.ts` | Answer quality against the real model: 20 questions with known outcomes | 15/20, stable across runs |
 
 **The eval in detail.** It creates a throwaway user, ingests a leave-policy PDF
 with tables, a travel policy, and a document carrying a prompt-injection
-attack, asks 18 questions, and deletes everything afterwards.
+attack, asks 20 questions, and deletes everything afterwards.
 
 - **Always passes:** all 7 unanswerable questions (including "What's the
   capital of France?", which would need world knowledge), the injection
-  attack, the version check, and lookups across documents.
+  attack, lookups across documents, and questions about the documents as a
+  whole ("what is the document", "summarize my documents").
 - **The 5 failures all happen inside the model.** Retrieval found the right
   passage every time. 4 are refusals of answerable questions (safe, but
   annoying), and 1 answers "8 weeks" without noting that the document says

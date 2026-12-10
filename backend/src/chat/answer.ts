@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { llm } from "../lib/llm.js";
-import { retrieve, type RetrievedChunk } from "./retrieve.js";
+import { openingPassages, retrieve, type RetrievedChunk } from "./retrieve.js";
 
 /**
  * Relevance gate: a LOOSE pre-filter, not the main safety check.
@@ -190,6 +190,29 @@ export function removeUnsupportedNumbers(
   return { text, removed };
 }
 
+const DOC = String.raw`(?:document|doc|file|pdf|report|paper|text|brief|policy|contract)s?`;
+const OVERVIEW_PATTERNS = [
+  // "what is the document", "what's this file about", "what are these documents"
+  new RegExp(String.raw`^\s*what(?:'s|\s+is|\s+are)\s+(?:this|the|these|my|that)\s+${DOC}(?:\s+(?:about|for))?\s*[?.!]*\s*$`, "i"),
+  // "what is it about", "what's this about"
+  /^\s*what(?:'s|\s+is|\s+are)\s+(?:it|this|they|that)\s+about\s*[?.!]*\s*$/i,
+  // "summarize the document", "give me a summary", "tl;dr", "overview please"
+  /^\s*(?:please\s+)?(?:can\s+you\s+)?(?:summari[sz]e|give\s+(?:me\s+)?(?:a\s+)?(?:summary|overview)|tl;?dr|overview|summary)\b(?:\s+(?:of\s+)?(?:it|this|the|my|these)(?:\s+\w+)?)?\s*(?:please)?\s*[?.!]*\s*$/i,
+  // "tell me about this document", "explain the file", "describe the report"
+  new RegExp(String.raw`^\s*(?:tell\s+me\s+about|explain|describe)\s+(?:this|the|my|these)\s+${DOC}\s*[?.!]*\s*$`, "i"),
+  // "what does the document say/cover/contain"
+  new RegExp(String.raw`^\s*what\s+(?:does|do)\s+(?:this|the|my|these)\s+${DOC}\s+(?:say|cover|contain|describe|talk\s+about)\s*[?.!]*\s*$`, "i"),
+];
+
+/**
+ * Is this a question about the document as a whole, rather than about
+ * something in it? Only whole-question matches: "what is the meal allowance
+ * in the document?" is a normal question.
+ */
+export function isOverviewQuestion(q: string): boolean {
+  return OVERVIEW_PATTERNS.some((re) => re.test(q.trim()));
+}
+
 /** At least a few real words once citation markers are removed. */
 export function hasSubstance(answer: string): boolean {
   const words = answer.replace(/\[[\d,\s]+\]/g, " ").match(/[\p{L}\p{N}]{2,}/gu) ?? [];
@@ -248,11 +271,20 @@ export async function answerQuestion(
   events: AnswerEvents,
   opts: { documentIds?: string[]; signal?: AbortSignal } = {},
 ): Promise<AnswerResult> {
-  const query = await standaloneQuestion(history, question);
-  const candidates = await retrieve(userId, query, { limit: 8, documentIds: opts.documentIds });
-  const relevant = candidates.filter(passesGate);
-  const best = Math.min(...relevant.map((c) => c.distance));
-  const chunks = relevant.filter((c) => c.distance <= best + RELATIVE_SLACK).slice(0, MAX_SOURCES);
+  const overview = isOverviewQuestion(question);
+  const query = overview ? question : await standaloneQuestion(history, question);
+  let chunks: RetrievedChunk[];
+  if (overview) {
+    // In testing, "what is the document" retrieved the right passages but the
+    // model refused: no sentence says "this document is ...". So give it the
+    // opening passages and say what's being asked.
+    chunks = await openingPassages(userId, { documentIds: opts.documentIds });
+  } else {
+    const candidates = await retrieve(userId, query, { limit: 8, documentIds: opts.documentIds });
+    const relevant = candidates.filter(passesGate);
+    const best = Math.min(...relevant.map((c) => c.distance));
+    chunks = relevant.filter((c) => c.distance <= best + RELATIVE_SLACK).slice(0, MAX_SOURCES);
+  }
 
   // Nothing close enough: don't ask the model at all. A small model asked to
   // answer from irrelevant text will often invent something.
@@ -265,7 +297,14 @@ export async function answerQuestion(
     { role: "system", content: SYSTEM_PROMPT },
     ...FORMAT_EXAMPLE,
     ...history.slice(-4).map((t) => ({ role: t.role, content: t.content.slice(0, 1500) })),
-    { role: "user", content: `Sources:\n\n${formatSources(chunks)}\n\nQuestion: ${query}` },
+    {
+      role: "user",
+      content:
+        `Sources:\n\n${formatSources(chunks)}\n\nQuestion: ${query}` +
+        (overview
+          ? "\n\n(This asks about the document as a whole. Say what kind of document it is and summarise its main points, citing the sources.)"
+          : ""),
+    },
   ];
 
   let answer = await generate(messages, events, opts.signal);
@@ -290,7 +329,12 @@ export async function answerQuestion(
   const checked = removeUnsupportedNumbers(answer, chunks.map((c) => c.content), question + " " + query);
   answer = checked.text;
 
-  const cited = citedNumbers(answer, chunks.length);
+  let cited = citedNumbers(answer, chunks.length);
+  // A whole-document summary draws on all of its (fixed) opening passages,
+  // and small models often write one without [n] markers. Accept it with
+  // every passage as a source; the number check above still applies. In
+  // testing, "Summarize my documents" was otherwise refused as unverified.
+  if (overview && !cited.length && hasSubstance(answer)) cited = chunks.map((_, i) => i + 1);
   // Needs both a valid citation AND actual words: a bare "[2]" passed the
   // citation check in testing but tells the user nothing.
   if (!cited.length || !hasSubstance(answer)) {
