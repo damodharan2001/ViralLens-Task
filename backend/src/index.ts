@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import { config } from "./config.js";
 import { migrate } from "./db/index.js";
 import { authRouter } from "./routes/auth.js";
+import { initSessionSecret } from "./lib/auth.js";
 import { documentsRouter } from "./routes/documents.js";
 import { conversationsRouter } from "./routes/conversations.js";
 import { failInterruptedJobs, reindexStaleDocuments } from "./ingest/pipeline.js";
@@ -32,6 +33,7 @@ app.use(
 );
 
 await migrate();
+await initSessionSecret();
 await failInterruptedJobs();
 app.listen(config.PORT, () => {
   console.log(`backend listening on :${config.PORT}`);

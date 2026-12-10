@@ -7,7 +7,9 @@ const bool = z
 
 const Env = z.object({
   DATABASE_URL: z.string().url(),
-  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 chars"),
+  // Optional: if unset, one is generated on first start and stored in the
+  // database (see lib/auth.ts), so `docker compose up` needs no setup.
+  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 chars").optional(),
 
   // Any OpenAI-compatible API. Default: the local Ollama container (free,
   // open-source models, no key). Point at another provider by changing these.

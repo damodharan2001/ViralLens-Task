@@ -43,7 +43,10 @@ services:
 
   backend:
     build: ./backend
-    env_file: .env
+    # Optional: everything has a working default (see .env.example).
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgres://app:app@db:5432/app
       FRONTEND_ORIGIN: http://localhost:${FRONTEND_PORT:-3000}

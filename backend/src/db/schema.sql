@@ -100,3 +100,10 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS status text;
 ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS summary_status text;
 -- e.g. [{"code":"possible_prompt_injection","excerpt":"..."}]
 ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS warnings jsonb NOT NULL DEFAULT '[]';
+
+-- Secrets the app generates itself so `docker compose up` needs no setup.
+CREATE TABLE IF NOT EXISTS app_secrets (
+  name       text PRIMARY KEY,
+  value      text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
