@@ -10,6 +10,16 @@ const Env = z.object({
   PORT: z.coerce.number().default(4000),
   UPLOAD_MAX_MB: z.coerce.number().default(25),
   NODE_ENV: z.string().default("development"),
+  // Set to "true" when the app is served over https (a deployment).
+  COOKIE_SECURE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  // Set to "true" only when running behind a reverse proxy.
+  TRUST_PROXY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 export const config = Env.parse(process.env);
