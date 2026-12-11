@@ -13,14 +13,19 @@ import {
 } from "@/lib/api";
 import { PassageText } from "./PassageText";
 import {
+  IconArrowUp,
   IconCheck,
+  IconCopy,
+  IconFile,
   IconLayers,
   IconQuote,
+  IconRefresh,
   IconSend,
   IconStop,
   IconUpload,
   IconWarning,
   IconX,
+  LogoMark,
   Spinner,
 } from "./Icons";
 import type { ChatsState } from "@/lib/useChats";
@@ -158,6 +163,14 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
     }
   }
 
+  // "Ask again" re-sends the question this answer replied to. Hidden while
+  // another answer is streaming, or when the documents can't be searched.
+  function askAgainFor(i: number): (() => void) | undefined {
+    const q = messages.slice(0, i).reverse().find((m) => m.role === "user")?.content;
+    if (!q || streaming || !canAsk) return undefined;
+    return () => void send(q);
+  }
+
   const empty = !messages.length && !streaming;
   return (
     // min-w-0: without it this flex item can't shrink below its content and
@@ -165,7 +178,7 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
     <div className="flex min-h-0 min-w-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="scroll-thin flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-2xl space-y-6 px-5 py-10 sm:px-8">
+          <div className="mx-auto max-w-3xl space-y-8 px-5 py-10 sm:px-8">
             {justReady.length > 0 && (
               <ReadyBanner docs={justReady} onAsk={(q) => void send(q)} onDismiss={dismissReady} />
             )}
@@ -174,7 +187,7 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
               <EmptyState docs={docs} searchable={searchable} processing={processing} onAsk={(q) => void send(q)} />
             )}
 
-            {messages.map((m) =>
+            {messages.map((m, i) =>
               m.role === "user" ? (
                 <UserBubble key={m.id} text={m.content} />
               ) : (
@@ -184,6 +197,7 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
                   text={m.content}
                   citations={m.citations}
                   onOpen={setOpen}
+                  onAskAgain={askAgainFor(i)}
                 />
               ),
             )}
@@ -222,11 +236,11 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
               e.preventDefault();
               void send();
             }}
-            className="mx-auto max-w-2xl"
+            className="mx-auto max-w-3xl"
           >
             <div
-              className={`flex items-end gap-2 rounded-xl border bg-white p-1.5 transition focus-within:border-stone-400 ${
-                canAsk ? "border-stone-300" : "border-stone-200 bg-stone-50"
+              className={`flex items-end gap-2 rounded-2xl border bg-white p-2 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.04)] transition focus-within:border-stone-400 ${
+                canAsk ? "border-stone-300" : "border-stone-200 bg-stone-50 shadow-none"
               }`}
             >
               <textarea
@@ -250,13 +264,13 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
                       ? "You can ask as soon as your document is ready…"
                       : "Upload a document to start asking questions"
                 }
-                className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-sm leading-6 text-stone-900 outline-none placeholder:text-stone-400 disabled:cursor-not-allowed"
+                className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2.5 py-2 text-[15px] leading-6 text-stone-900 outline-none placeholder:text-stone-400 disabled:cursor-not-allowed"
               />
               {streaming ? (
                 <button
                   type="button"
                   onClick={() => abortRef.current?.abort()}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-900 text-white transition hover:bg-stone-700"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-stone-900 text-white transition hover:bg-stone-700"
                   aria-label="Stop answering"
                   title="Stop"
                 >
@@ -266,11 +280,11 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
                 <button
                   type="submit"
                   disabled={!input.trim() || !canAsk}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-900 text-white transition hover:bg-stone-700 disabled:bg-stone-100 disabled:text-stone-400"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-stone-900 text-white transition hover:bg-stone-700 disabled:bg-stone-200 disabled:text-stone-400"
                   aria-label="Ask"
                   title="Ask (Enter)"
                 >
-                  <IconSend className="h-4 w-4" />
+                  <IconArrowUp className="h-4 w-4" />
                 </button>
               )}
             </div>
@@ -289,21 +303,23 @@ export function ChatPanel({ documents, chats }: { documents: DocumentsState; cha
   );
 }
 
-/** Assistant turn: a quiet label, then the answer set like a document. */
+/** Assistant turn: the app's mark beside the answer, set like a document. */
 function AssistantShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="animate-fade-up">
-      <p className="mb-1.5 text-xs font-medium text-stone-500">Answer</p>
-      <div className="min-w-0">{children}</div>
+    <div className="flex gap-3 animate-fade-up">
+      <LogoMark className="mt-1 h-7 w-7 shrink-0" />
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }
 
+/** Your question: a grey bubble on the right, like a message you sent. */
 function UserBubble({ text }: { text: string }) {
   return (
-    <div className="animate-fade-up border-t border-stone-200 pt-6 first:border-t-0 first:pt-0">
-      <p className="mb-1.5 text-xs font-medium text-stone-500">You</p>
-      <p className="whitespace-pre-wrap text-[15px] font-medium leading-7 text-stone-900">{text}</p>
+    <div className="flex justify-end animate-fade-up">
+      <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-stone-100 px-4 py-2.5 text-[15px] leading-7 text-stone-900">
+        {text}
+      </p>
     </div>
   );
 }
@@ -313,11 +329,13 @@ function AssistantMessage({
   text,
   citations,
   onOpen,
+  onAskAgain,
 }: {
   status: AnswerStatus;
   text: string;
   citations: Passage[];
   onOpen(p: Passage): void;
+  onAskAgain?: () => void;
 }) {
   if (status === "source_deleted") {
     return (
@@ -346,6 +364,7 @@ function AssistantMessage({
           </p>
         </div>
         <SourceList citations={citations} onOpen={onOpen} />
+        <Actions onAskAgain={onAskAgain} />
       </AssistantShell>
     );
   }
@@ -363,7 +382,44 @@ function AssistantMessage({
         <AnswerText text={text} citations={citations} onOpen={onOpen} />
       </div>
       <SourceList citations={citations} onOpen={onOpen} />
+      <Actions copyText={plainAnswer(text)} onAskAgain={onAskAgain} />
     </AssistantShell>
+  );
+}
+
+/** The answer without its [n] markers, for copying elsewhere. */
+function plainAnswer(text: string): string {
+  return text.replace(/\s?\[\d+(?:\s*,\s*\d+)*\]/g, "").trim();
+}
+
+function Actions({ copyText, onAskAgain }: { copyText?: string; onAskAgain?: () => void }) {
+  const [copied, setCopied] = useState(false);
+  if (!copyText && !onAskAgain) return null;
+  const btn =
+    "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-stone-500 transition hover:bg-stone-100 hover:text-stone-900";
+  return (
+    <div className="-ml-2 mt-3 flex items-center gap-1">
+      {copyText && (
+        <button
+          className={btn}
+          onClick={() => {
+            void navigator.clipboard?.writeText(copyText).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            });
+          }}
+        >
+          {copied ? <IconCheck className="h-3.5 w-3.5" /> : <IconCopy className="h-3.5 w-3.5" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      )}
+      {onAskAgain && (
+        <button className={btn} onClick={onAskAgain}>
+          <IconRefresh className="h-3.5 w-3.5" />
+          Ask again
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -400,36 +456,46 @@ function AnswerText({ text, citations, onOpen }: { text: string; citations: Pass
   );
 }
 
+/** Sources as small cards under the answer; each opens its exact passage. */
 function SourceList({ citations, onOpen }: { citations: Passage[]; onOpen(p: Passage): void }) {
   if (!citations.length) return null;
   return (
-    <ol className="mt-4 space-y-1 border-l-2 border-stone-200 pl-3">
-      {citations.map((c) => (
-        <li key={`${c.n}-${c.chunkId}`} className="text-[13px] leading-6">
-          {c.missing ? (
-            <span className="text-stone-400">
-              <span className="mr-1.5 font-semibold">{c.n}</span>
+    <div className="mt-4 flex flex-wrap gap-2">
+      {citations.map((c) =>
+        c.missing ? (
+          <span
+            key={`${c.n}-${c.chunkId}`}
+            className="flex max-w-full items-center gap-2 rounded-lg border border-dashed border-stone-200 px-2.5 py-1.5 text-xs text-stone-400"
+          >
+            <span className="font-semibold">{c.n}</span>
+            <span className="truncate">
               {c.title}: {c.missing === "deleted" ? "source deleted" : "replaced by a newer version"}
             </span>
-          ) : (
-            <button onClick={() => onOpen(c)} className="group text-left text-stone-600 hover:text-stone-900">
-              <span className="mr-1.5 font-semibold text-stone-500 group-hover:text-stone-900">{c.n}</span>
-              <span className="underline decoration-stone-300 underline-offset-2 group-hover:decoration-stone-900">
-                {c.title}
-              </span>
-              <span className="text-stone-400"> · {sourceLabel(c, false)}</span>
-            </button>
-          )}
-        </li>
-      ))}
-    </ol>
+          </span>
+        ) : (
+          <button
+            key={`${c.n}-${c.chunkId}`}
+            onClick={() => onOpen(c)}
+            title="Show the exact passage"
+            className="group flex max-w-full items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-left text-xs transition hover:border-stone-300 hover:bg-stone-50"
+          >
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-stone-100 text-[11px] font-semibold text-stone-600 group-hover:bg-stone-900 group-hover:text-white">
+              {c.n}
+            </span>
+            <IconFile className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+            <span className="truncate font-medium text-stone-700 group-hover:text-stone-900">{c.title}</span>
+            <span className="shrink-0 text-stone-400">{sourceLabel(c, false)}</span>
+          </button>
+        ),
+      )}
+    </div>
   );
 }
 
 function SourceDrawer({ passage, onClose }: { passage: Passage; onClose(): void }) {
   return (
-    // Overlay on narrow screens (no room beside the chat); side panel on wide ones.
-    <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-stone-200 bg-white shadow-2xl animate-fade-up lg:static lg:z-auto lg:w-[26rem] lg:max-w-none lg:shrink-0 lg:shadow-none">
+    // Overlay below xl (beside the sidebar it would squeeze the chat to ~320px); side panel on wide screens.
+    <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-stone-200 bg-white shadow-2xl animate-fade-up xl:static xl:z-auto xl:w-[26rem] xl:max-w-none xl:shrink-0 xl:shadow-none">
       <div className="flex h-14 shrink-0 items-center gap-3 border-b border-stone-200 px-4">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-stone-200 text-xs font-semibold text-stone-700">
           {passage.n}

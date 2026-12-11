@@ -120,3 +120,19 @@ export const Spinner = ({ className = "h-4 w-4" }: P) => (
     <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
   </svg>
 );
+export const IconCopy = ({ className }: P) => (
+  <svg {...base(className)}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V6a2 2 0 0 1 2-2h8" />
+  </svg>
+);
+export const IconRefresh = ({ className }: P) => (
+  <svg {...base(className)}>
+    <path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" />
+  </svg>
+);
+export const IconArrowUp = ({ className }: P) => (
+  <svg {...base(className)}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+);
