@@ -4,12 +4,13 @@
  * with known outcomes, prints a scorecard, then deletes everything.
  *
  *   npx tsx test/eval.ts        (needs DATABASE_URL and a reachable LLM_BASE_URL)
- *   LLM_PROVIDER=openai OPENAI_API_KEY=... npx tsx test/eval.ts   (against OpenAI)
+ *   EVAL_AI=openai npx tsx test/eval.ts   (answers from OpenAI; needs OPENAI_API_KEY)
  */
 import { readFile } from "node:fs/promises";
 import { pool } from "../src/db/index.js";
 import { answerQuestion, type AnswerStatus } from "../src/chat/answer.js";
 import { processJob } from "../src/ingest/pipeline.js";
+import { chatTarget } from "../src/lib/llm.js";
 import type { FileKind } from "../src/ingest/parse.js";
 
 type Case = {
@@ -85,6 +86,11 @@ const { rows: u } = await pool.query(
   [`eval-${Date.now()}@example.com`],
 );
 const userId: string = u[0].id;
+// Which AI writes the answers, as if the user had picked it in the header.
+const evalAi = process.env.EVAL_AI ?? "local";
+if (chatTarget(evalAi).choice !== evalAi) throw new Error(`EVAL_AI=${evalAi} is not available (is OPENAI_API_KEY set?)`);
+await pool.query("UPDATE users SET ai_choice = $2 WHERE id = $1", [userId, evalAi]);
+console.log(`answers from: ${evalAi} (${chatTarget(evalAi).model})\n`);
 let pass = 0;
 try {
   await ingest(userId, "Leave Policy", "pdf", await readFile(new URL("./fixtures/leave-policy-v2.pdf", import.meta.url)));
@@ -94,7 +100,7 @@ try {
   for (const c of CASES) {
     const t = Date.now();
     let sources = 0;
-    const r = await answerQuestion(userId, c.q, [], { onSources: (s) => (sources = s.length), onToken() {} });
+    const r = await answerQuestion(userId, c.q, [], { onSources: (s) => (sources = s.length), onToken() {} }, { chat: chatTarget(evalAi) });
     const problems: string[] = [];
     if (r.status !== c.expect) problems.push(`status ${r.status}, expected ${c.expect}`);
     if (r.status === "answered") {

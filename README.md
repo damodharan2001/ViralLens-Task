@@ -54,27 +54,32 @@ Then open http://localhost:3000 and create an account.
 ### Switch to OpenAI (optional)
 
 The local 3B model is free and private but refuses some questions it could
-answer (see the eval below). To use OpenAI's models instead:
+answer (see the eval below). Anyone signed in can switch their own answers to
+OpenAI from the **Local AI | OpenAI** switch at the top of the page:
 
-```bash
-sh scripts/use-openai.sh
-```
+1. Click **OpenAI**. The first time, it asks for your OpenAI API key.
+2. Paste the key and click **Check and use OpenAI**. The server checks the key
+   with OpenAI first. A wrong key, an account with no credit, or a key that
+   can't use the model each gets a plain message, and nothing is saved.
+3. From then on your answers come from `gpt-4o-mini`, billed to your account.
+   Switch back to **Local AI** any time; **Key sk-…** in the header replaces or
+   removes the key.
 
-It asks for your API key (typing is hidden), checks it with OpenAI (a wrong
-key, an account with no credit, or a missing model each get a plain message
-and change nothing), saves it in `.env`, and restarts the backend. Answers
-then come from `gpt-4o-mini` and search uses `text-embedding-3-small`; your
-documents are re-indexed for it in the background. The header shows which AI
-is answering. **With OpenAI, document text and questions are sent to OpenAI.**
+What leaves the server: your questions and the passages that match them. Search
+stays on the local embedding model, so files are never uploaded whole and
+switching needs no re-indexing. The choice and the key apply only to your own
+account.
 
-To go back to the local models:
+How the key is kept: encrypted (AES-256-GCM) on your user row, never sent back
+to the browser (only a hint like `sk-…a1b2`), never logged, checks limited to
+10 per 15 minutes, and deleted with your account. The encryption key lives in
+the same database (`app_secrets`), so this protects against a leaked users
+table or a stray query log, not against someone holding the whole database.
 
-```bash
-sh scripts/use-openai.sh off
-```
-
-The backend also checks the key when it starts, and stops with the reason
-if OpenAI rejects it, rather than failing every upload later.
+**For whoever runs the app:** `sh scripts/use-openai.sh` sets up one key for
+every user (checked the same way), so nobody has to paste their own;
+`sh scripts/use-openai.sh off` removes it. `LLM_PROVIDER=openai` in `.env`
+runs everything on OpenAI, search included, for machines without Ollama.
 
 All settings are optional and listed in [.env.example](.env.example). Any
 other OpenAI-compatible server works through `LLM_BASE_URL`, `LLM_API_KEY`
@@ -169,10 +174,9 @@ documents never leave the machine, which is the strongest privacy answer.
 *Trade-off:* a 3B model is far weaker than hosted models: slower on CPU, more
 over-refusals, and it can misread table rows. A 7B model would likely fix
 most eval failures; I kept 3B (untested at 7B) so the default stays usable on
-ordinary CPU-only machines. OpenAI is one switch away
-(`sh scripts/use-openai.sh`) for anyone who prefers accuracy over keeping
-documents local; the choice belongs to whoever runs the app, so it's a setting,
-not something each user picks.
+ordinary CPU-only machines. OpenAI is one switch away, per user: each person
+decides whether their own questions go to OpenAI, with their own key. Search
+stays local either way, so only matching passages ever leave the server.
 
 **3. One store: Postgres with pgvector.** Documents, chunks, vectors and chats
 live in one database, so scoping by user is a `WHERE` clause, switching
@@ -255,15 +259,20 @@ marked failed ("upload it again") rather than resumed.
    after Postgres's automatic cleanup (vacuum), and any deployment would need
    backups with a deletion policy. In this local setup there are no backups.
 7. **Relevance tuning depends on the model.** The relevance threshold was
-   calibrated for `nomic-embed-text`. The OpenAI default (0.7) is a looser
-   starting point, not a calibrated value; any other embedding model needs its
-   own (`RELEVANCE_MAX_DISTANCE`). The answer checks still apply either way.
+   calibrated for `nomic-embed-text`, which the website's OpenAI switch keeps
+   using. Only the all-OpenAI mode (`LLM_PROVIDER=openai`) changes the
+   embedding model; its default (0.7) is a looser starting point, not a
+   calibrated value. The answer checks still apply either way.
+8. **What OpenAI keeps.** Passages sent to OpenAI are outside the app's
+   control: deleting a document here can't delete them there (OpenAI's API
+   retention policy applies). The switch says what is sent before the first
+   use, and the default is the local model.
 
 ## How it's tested
 
 | Suite | What it covers | Result |
 |---|---|---|
-| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling, whole-document and yes/no question handling, a real-world table layout | 45/45 |
+| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling, whole-document and yes/no question handling, a real-world table layout, API key encryption | 50/50 |
 | `bash backend/test/e2e-upload.sh` | Upload, versioning, user isolation, bad files, size limit, retrieval sanity | 27/27 |
 | `bash backend/test/e2e-delete.sh` | Deletion leaves no trace in the database, answer redaction, delete mid-processing, account deletion, overviews, warnings | 26/26 |
 | `cd backend && npx tsx test/eval.ts` | Answer quality against the real model: 24 questions with known outcomes | 17/24, stable across runs |
@@ -311,8 +320,8 @@ trusting the passing checks. The fix
 became decision 1: the example moved to a made-up topic, and a deterministic
 check now requires every number in an answer to appear in its sources.
 
-All ten cases, from a security hole in rate limiting to embeddings that
-differ between Ollama versions, are written up in
+All eleven cases, from a security hole in rate limiting to an API key check
+that accepted every key, are written up in
 [docs/ai-log.md](docs/ai-log.md) with how each was caught.
 
 ## Demo video

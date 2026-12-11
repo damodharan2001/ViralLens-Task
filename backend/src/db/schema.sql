@@ -118,3 +118,12 @@ ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS table_count int;
 
 -- Which parser version produced this version's text (see PARSER_VERSION).
 ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS parser_version int NOT NULL DEFAULT 1;
+
+-- Which AI writes this user's answers: 'local' or 'openai' (the switch in the
+-- website header). Search embeddings are the server's either way.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_choice text NOT NULL DEFAULT 'local';
+
+-- A user's own OpenAI key, encrypted (lib/userKeys.ts), and a hint to show.
+-- Lives on the users row, so deleting the account deletes it.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS openai_key_enc text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS openai_key_hint text;

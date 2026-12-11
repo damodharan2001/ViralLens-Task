@@ -10,6 +10,8 @@ import {
   verifyPassword,
 } from "../lib/auth.js";
 import { requireAuth, userIdOf } from "../middleware/requireAuth.js";
+import { chatOptions, chatTarget, checkOpenAiKey } from "../lib/llm.js";
+import { encryptSecret, keyHint } from "../lib/userKeys.js";
 
 export const authRouter = Router();
 
@@ -93,7 +95,81 @@ authRouter.delete("/account", requireAuth, authLimiter, async (req, res) => {
   res.json({ deleted: true });
 });
 
+/** The AI switch's state for this user. Never includes the key itself. */
+async function aiSettings(userId: string) {
+  const { rows } = await pool.query<{ ai_choice: string; openai_key_hint: string | null }>(
+    "SELECT ai_choice, openai_key_hint FROM users WHERE id = $1",
+    [userId],
+  );
+  const hint = rows[0]?.openai_key_hint ?? null;
+  const options = chatOptions(hint !== null);
+  // The choice in effect: a saved "openai" falls back if no key works now.
+  const ready = options.find((o) => o.id === rows[0]?.ai_choice)?.ready;
+  return { choice: ready ? rows[0].ai_choice : chatTarget(null).choice, options, keyHint: hint };
+}
+
 authRouter.get("/me", requireAuth, async (req, res) => {
   const { rows } = await pool.query("SELECT id, email FROM users WHERE id = $1", [userIdOf(req)]);
-  res.json({ user: rows[0] });
+  if (!rows[0]) return void res.status(404).json({ error: "Account not found." });
+  res.json({ user: rows[0], ai: await aiSettings(userIdOf(req)) });
+});
+
+const AiChoiceBody = z.object({ choice: z.enum(["local", "openai"]) });
+
+/** The AI switch in the website header. Applies to this user's questions only. */
+authRouter.put("/ai", requireAuth, async (req, res) => {
+  const userId = userIdOf(req);
+  const parsed = AiChoiceBody.safeParse(req.body);
+  const current = await aiSettings(userId);
+  const option = parsed.success ? current.options.find((o) => o.id === parsed.data.choice) : undefined;
+  if (!parsed.success || !option) {
+    return void res.status(400).json({ error: "That AI isn't available on this server." });
+  }
+  if (!option.ready) {
+    return void res.status(400).json({ error: "Add your OpenAI API key first.", needsKey: true });
+  }
+  await pool.query("UPDATE users SET ai_choice = $2 WHERE id = $1", [userId, parsed.data.choice]);
+  res.json({ ai: await aiSettings(userId) });
+});
+
+// Each check is a call to OpenAI; stop the form being used to test stolen keys.
+const keyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => userIdOf(req),
+  message: { error: "Too many key checks. Wait 15 minutes and try again." },
+});
+
+const KeyBody = z.object({
+  key: z
+    .string()
+    .trim()
+    .min(20, "That doesn't look like an OpenAI API key. It usually starts with sk-.")
+    .max(400, "That doesn't look like an OpenAI API key.")
+    .regex(/^\S+$/, "Paste only the key, without spaces."),
+});
+
+/** Save the user's own OpenAI key (after checking it works) and switch to OpenAI. */
+authRouter.put("/openai-key", requireAuth, keyLimiter, async (req, res) => {
+  const userId = userIdOf(req);
+  const parsed = KeyBody.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ error: parsed.error.issues[0].message });
+  const problem = await checkOpenAiKey(parsed.data.key);
+  if (problem) return void res.status(400).json({ error: problem });
+  await pool.query(
+    "UPDATE users SET openai_key_enc = $2, openai_key_hint = $3, ai_choice = 'openai' WHERE id = $1",
+    [userId, encryptSecret(parsed.data.key), keyHint(parsed.data.key)],
+  );
+  res.json({ ai: await aiSettings(userId) });
+});
+
+/** Forget the user's key. They go back to the local AI unless the server has a key. */
+authRouter.delete("/openai-key", requireAuth, async (req, res) => {
+  const userId = userIdOf(req);
+  await pool.query("UPDATE users SET openai_key_enc = NULL, openai_key_hint = NULL WHERE id = $1", [userId]);
+  const after = await aiSettings(userId);
+  await pool.query("UPDATE users SET ai_choice = $2 WHERE id = $1", [userId, after.choice]);
+  res.json({ ai: after });
 });

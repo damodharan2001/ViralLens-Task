@@ -166,3 +166,25 @@ re-processes it instead of being skipped.
 
 **Lesson:** Two rounds of prompt changes based on guesses did nothing. The
 experiment that compared phrasings found the answer in one run.
+
+## 11. The API key check accepted every key
+
+**What happened:** While adding the OpenAI switch, a scripted edit turned
+`return t.client.chat.completions.create(...)` into `return` followed by the
+call on the next line. JavaScript ends the statement at that line break, so the
+check returned `undefined` without calling OpenAI. Every key a user pasted was
+"verified", and the startup check of the server's own key never ran. TypeScript
+didn't complain; the unit tests didn't cover it.
+
+**How it was caught:** Testing the unhappy path against the real service: a
+made-up key `sk-proj-thisIsNotARealKey…` came back as saved. (One retest gave a
+false "still broken" because an old server process was still on the port;
+calling the check function directly separated the two.)
+
+**Fix:** The line break is gone. Both paths were re-tested against OpenAI: a
+wrong key now gets "OpenAI didn't accept this key…" and nothing is saved, and
+a bad server key stops the backend with the reason.
+
+**Lesson:** A check that only ever says "yes" looks exactly like a working
+check until you feed it something that should fail. Test the rejection, not
+only the success.

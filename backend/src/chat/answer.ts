@@ -1,5 +1,5 @@
 import { ai } from "../config.js";
-import { llm } from "../lib/llm.js";
+import { defaultChat, type ChatTarget } from "../lib/llm.js";
 import { openingPassages, retrieve, type RetrievedChunk } from "./retrieve.js";
 
 /**
@@ -95,14 +95,18 @@ export function passesGate(c: RetrievedChunk): boolean {
  * Turn a follow-up ("and for 10 years?") into a standalone question so
  * retrieval doesn't search for "and for 10 years".
  */
-export async function standaloneQuestion(history: HistoryTurn[], question: string): Promise<string> {
+export async function standaloneQuestion(
+  history: HistoryTurn[],
+  question: string,
+  chat: ChatTarget = defaultChat,
+): Promise<string> {
   if (!history.length) return question;
   const transcript = history
     .slice(-4)
     .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.content.slice(0, 500)}`)
     .join("\n");
-  const res = await llm.chat.completions.create({
-    model: ai.chatModel,
+  const res = await chat.client.chat.completions.create({
+    model: chat.model,
     temperature: 0,
     max_tokens: 100,
     messages: [
@@ -290,10 +294,11 @@ export async function answerQuestion(
   question: string,
   history: HistoryTurn[],
   events: AnswerEvents,
-  opts: { documentIds?: string[]; signal?: AbortSignal } = {},
+  opts: { documentIds?: string[]; signal?: AbortSignal; chat?: ChatTarget } = {},
 ): Promise<AnswerResult> {
+  const chat = opts.chat ?? defaultChat;
   const overview = isOverviewQuestion(question);
-  const query = overview ? question : await standaloneQuestion(history, question);
+  const query = overview ? question : await standaloneQuestion(history, question, chat);
   let chunks: RetrievedChunk[];
   if (overview) {
     // In testing, "what is the document" retrieved the right passages but the
@@ -328,7 +333,7 @@ export async function answerQuestion(
     },
   ];
 
-  let answer = await generate(messages, events, opts.signal);
+  let answer = await generate(messages, events, chat, opts.signal);
   // Small models sometimes reply with only a marker like "[3]". Ask once
   // more for a real sentence before giving up.
   if (answer && !answer.startsWith(NOT_FOUND) && !hasSubstance(answer)) {
@@ -340,7 +345,7 @@ export async function answerQuestion(
         content: `That reply had no sentences. Answer the question in full sentences, ending each with its source number like [1], or reply ${NOT_FOUND}.`,
       },
     );
-    answer = await generate(messages, events, opts.signal);
+    answer = await generate(messages, events, chat, opts.signal);
   }
 
   // Yes/no questions: the small model refuses them as asked, even when a
@@ -358,7 +363,7 @@ export async function answerQuestion(
         role: "user",
         content: `Sources:\n\n${formatSources(chunks)}\n\nQuestion: What does the document say about ${topic}?`,
       };
-      answer = await generate(messages, events, opts.signal);
+      answer = await generate(messages, events, chat, opts.signal);
     }
   }
 
@@ -402,10 +407,11 @@ export async function answerQuestion(
 async function generate(
   messages: { role: "system" | "user" | "assistant"; content: string }[],
   events: AnswerEvents,
+  chat: ChatTarget,
   signal?: AbortSignal,
 ): Promise<string> {
-  const stream = await llm.chat.completions.create(
-    { model: ai.chatModel, temperature: 0, max_tokens: 700, stream: true, messages },
+  const stream = await chat.client.chat.completions.create(
+    { model: chat.model, temperature: 0, max_tokens: 700, stream: true, messages },
     { signal },
   );
   // Hold back output while it could still be the NOT_FOUND sentinel, so the

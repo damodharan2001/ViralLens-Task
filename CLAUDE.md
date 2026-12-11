@@ -21,7 +21,7 @@ cd frontend && npx tsc --noEmit && npx next lint
 bash backend/test/e2e-upload.sh           # upload/versioning/isolation, stack running
 bash backend/test/e2e-delete.sh           # deletion/summaries/warnings, stack running
 cd backend && npx tsx test/eval.ts        # answer quality vs the real model (needs DATABASE_URL, LLM_BASE_URL)
-sh scripts/use-openai.sh [off]            # switch the AI to OpenAI (asks for the key) or back
+sh scripts/use-openai.sh [off]            # set up (or remove) one OpenAI key for all users
 ```
 
 The e2e scripts use `docker compose exec db psql`. The eval needs the DB and
@@ -52,9 +52,13 @@ compose override; don't commit one).
   same model name (ai-log #6). Vectors are tagged with an embedding space;
   search filters on it. If you change how chunks are embedded, keep
   `embedTextFor()` as the single source of the format.
-- **Two AI providers** (`LLM_PROVIDER`): read model names and the distance
-  gate from `ai` in `config.ts`, never from the provider-specific env vars.
-  Never print or log the OpenAI key; the switch script keeps it off command lines.
+- **Chat model is per user** (`chatTargetFor(userId)` in `lib/llm.ts`): pass
+  that target into `answerQuestion` and anything else that calls a chat model.
+  Embeddings are always the server's (`ai` in `config.ts`).
+- **Users' OpenAI keys are secrets.** Encrypted on the users row
+  (`lib/userKeys.ts`), never returned to the browser, never logged, and never
+  pass OpenAI's raw error text to users (it can echo part of the key).
+  Test key checks with a key that should FAIL (ai-log #11).
 - **Ollama's OpenAI-compatible API can't set the context size per request**, and
   the default silently truncates. The chat model is `qwen2.5-8k` (num_ctx 8192),
   built by the compose `models` step or `scripts/native-ollama.sh`.

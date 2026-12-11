@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { ai } from "../config.js";
 import { pool } from "../db/index.js";
-import { llm } from "../lib/llm.js";
+import { chatTargetFor } from "../lib/llm.js";
 import { answerQuestion, removeUnsupportedNumbers } from "../chat/answer.js";
 
 /** Characters of document text the summary is based on (fits the 8K context). */
@@ -77,9 +76,11 @@ export async function summarizeVersion(versionId: string): Promise<void> {
   if (!rows.length) return;
   const { text, partial } = sampleExcerpt(rows.map((r) => r.content));
 
+  // Written by the AI the document's owner picked.
+  const chat = await chatTargetFor(v[0].user_id);
   try {
-    const res = await llm.chat.completions.create({
-      model: ai.chatModel,
+    const res = await chat.client.chat.completions.create({
+      model: chat.model,
       temperature: 0,
       max_tokens: 500,
       response_format: { type: "json_object" },
@@ -110,6 +111,7 @@ export async function summarizeVersion(versionId: string): Promise<void> {
     for (const q of candidates) {
       const r = await answerQuestion(v[0].user_id, q, [], { onSources() {}, onToken() {} }, {
         documentIds: [v[0].document_id],
+        chat,
       });
       if (r.status === "answered") questions.push(q);
     }

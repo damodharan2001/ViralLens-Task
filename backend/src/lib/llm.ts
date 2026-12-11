@@ -1,8 +1,12 @@
 import OpenAI from "openai";
-import { ai, EMBEDDING_DIM } from "../config.js";
+import { ai, config, EMBEDDING_DIM } from "../config.js";
 import { pool } from "../db/index.js";
+import { decryptSecret } from "./userKeys.js";
 
-/** Ollama (default) or OpenAI, per LLM_PROVIDER; both speak the OpenAI API. */
+/**
+ * The server's own AI, per LLM_PROVIDER: Ollama (default) or OpenAI. Always
+ * used for search embeddings; also the "local" chat choice.
+ */
 export const llm = new OpenAI({
   baseURL: ai.baseURL,
   apiKey: ai.apiKey,
@@ -84,28 +88,137 @@ export function currentEmbeddingSpace(): Promise<number> {
   return spacePromise;
 }
 
+// ---- Chat model per user ---------------------------------------------------
+//
+// Each user picks which AI writes their answers (the switch in the website
+// header). OpenAI needs a key: the user's own, entered on the website, or one
+// the person running the app set up for everyone (scripts/use-openai.sh).
+// Search always uses the server's embeddings, so switching needs no
+// re-indexing, and only the passages that match a question (never whole
+// files) reach OpenAI.
+
+export type AiChoice = "local" | "openai";
+export type ChatTarget = { choice: AiChoice; client: OpenAI; model: string };
+export type AiOption = { id: AiChoice; label: string; model: string; ready: boolean };
+
+const openaiClient = (apiKey: string) =>
+  new OpenAI({ baseURL: config.OPENAI_BASE_URL, apiKey, timeout: 120_000, maxRetries: 2 });
+
+const serverKey = config.OPENAI_API_KEY?.trim();
+const serverOpenai: ChatTarget | null = serverKey
+  ? { choice: "openai", client: ai.provider === "openai" ? llm : openaiClient(serverKey), model: config.OPENAI_CHAT_MODEL }
+  : null;
+// With LLM_PROVIDER=openai there is no local model to offer.
+const localChat: ChatTarget | null = ai.provider === "ollama" ? { choice: "local", client: llm, model: ai.chatModel } : null;
+/** Cleared at startup if the server's OpenAI key doesn't work. */
+let serverOpenaiUsable = serverOpenai !== null;
+
+export const defaultChat: ChatTarget = (localChat ?? serverOpenai)!;
+
+/** What the switch shows. OpenAI is "ready" once a working key exists. */
+export function chatOptions(userHasKey: boolean): AiOption[] {
+  const out: AiOption[] = [];
+  if (localChat) out.push({ id: "local", label: "Local AI", model: localChat.model, ready: true });
+  out.push({ id: "openai", label: "OpenAI", model: config.OPENAI_CHAT_MODEL, ready: userHasKey || (serverOpenai !== null && serverOpenaiUsable) });
+  return out;
+}
+
+/** The chat model for a choice, or the default if that choice can't run now. */
+export function chatTarget(choice: string | null | undefined, userKey?: string | null): ChatTarget {
+  if (choice === "openai") {
+    if (userKey) return { choice: "openai", client: openaiClient(userKey), model: config.OPENAI_CHAT_MODEL };
+    if (serverOpenai && serverOpenaiUsable) return serverOpenai;
+  }
+  if (choice === "local" && localChat) return localChat;
+  return defaultChat;
+}
+
+/** The chat model this user picked, with their own key if they added one. */
+export async function chatTargetFor(userId: string): Promise<ChatTarget> {
+  const { rows } = await pool.query<{ ai_choice: string; openai_key_enc: string | null }>(
+    "SELECT ai_choice, openai_key_enc FROM users WHERE id = $1",
+    [userId],
+  );
+  const enc = rows[0]?.openai_key_enc;
+  let userKey: string | null = null;
+  if (enc && rows[0].ai_choice === "openai") {
+    try {
+      userKey = decryptSecret(enc);
+    } catch {
+      console.error(`could not decrypt the OpenAI key of user ${userId}; using the default AI`);
+    }
+  }
+  return chatTarget(rows[0]?.ai_choice, userKey);
+}
+
+/**
+ * Check a key a user pasted into the website. Returns null if it works, or a
+ * sentence to show them. Never includes OpenAI's raw error text, which can
+ * echo part of the key.
+ */
+export async function checkOpenAiKey(apiKey: string): Promise<string | null> {
+  try {
+    await ping({ choice: "openai", client: openaiClient(apiKey), model: config.OPENAI_CHAT_MODEL });
+    return null;
+  } catch (e) {
+    if (e instanceof OpenAI.AuthenticationError)
+      return "OpenAI didn't accept this key. Copy it again from platform.openai.com/api-keys and paste it here.";
+    if (e instanceof OpenAI.RateLimitError && /quota|billing/i.test(e.message))
+      return "This key works, but its OpenAI account has no credit. Add billing at platform.openai.com, then try again.";
+    if (e instanceof OpenAI.RateLimitError) return "OpenAI is busy for this key right now. Wait a minute and try again.";
+    if (e instanceof OpenAI.NotFoundError || e instanceof OpenAI.PermissionDeniedError)
+      return `This key can't use ${config.OPENAI_CHAT_MODEL}. Check the key's project permissions at platform.openai.com.`;
+    if (e instanceof OpenAI.APIConnectionError) return "Couldn't reach OpenAI from the server. Try again in a moment.";
+    console.error("OpenAI key check failed:", e instanceof OpenAI.APIError ? `HTTP ${e.status}` : e);
+    return "Couldn't check the key with OpenAI. Try again in a moment.";
+  }
+}
+
+function explain(e: unknown, name: string, models: string, fix: string): string {
+  if (e instanceof OpenAI.AuthenticationError) return `${name} rejected the API key. ${fix}`;
+  if (e instanceof OpenAI.RateLimitError && /quota|billing/i.test(e.message))
+    return `The ${name} account has no credit left (insufficient quota). Add billing, or ${fix}`;
+  if (e instanceof OpenAI.NotFoundError || e instanceof OpenAI.PermissionDeniedError)
+    return `Model ${models} is not available on ${name} with this key. ${fix}`;
+  if (e instanceof OpenAI.APIConnectionError) return `Could not reach ${name}. ${fix}`;
+  return `${name} check failed: ${e instanceof Error ? e.message : String(e)}. ${fix}`;
+}
+
+function ping(t: ChatTarget) {
+  return t.client.chat.completions.create({ model: t.model, max_tokens: 1, messages: [{ role: "user", content: "ok" }] });
+}
+
 /**
  * One tiny embedding and one 1-token chat call, so a wrong key, an account
  * without credit or a missing model shows up at startup as a sentence saying
- * what to do, not as a failed upload later. Returns that sentence, or null.
+ * what to do, not as a failed upload later.
+ *
+ * fatal: the server's own AI doesn't work (nothing would). warning: OpenAI
+ * was set up as an extra choice but doesn't work, so it isn't offered.
  */
-export async function checkAiProvider(): Promise<string | null> {
+export async function checkAiProvider(): Promise<{ fatal: string | null; warning: string | null }> {
   const name = ai.provider === "openai" ? "OpenAI" : "Ollama";
   const fix =
     ai.provider === "openai"
-      ? "Run `sh scripts/use-openai.sh` to enter a working key, or `sh scripts/use-openai.sh off` to go back to the local models."
+      ? "Run `sh scripts/use-openai.sh` to enter a working key."
       : "Check that Ollama is running and the models are pulled (see README).";
+  let fatal: string | null = null;
+  let warning: string | null = null;
   try {
     await embed(["ok"]);
-    await llm.chat.completions.create({ model: ai.chatModel, max_tokens: 1, messages: [{ role: "user", content: "ok" }] });
-    return null;
+    await ping(defaultChat);
   } catch (e) {
-    if (e instanceof OpenAI.AuthenticationError) return `${name} rejected the API key. ${fix}`;
-    if (e instanceof OpenAI.RateLimitError && /quota|billing/i.test(e.message))
-      return `The ${name} account has no credit left (insufficient quota). Add billing, or ${fix}`;
-    if (e instanceof OpenAI.NotFoundError || e instanceof OpenAI.PermissionDeniedError)
-      return `Model ${ai.chatModel} or ${ai.embeddingModel} is not available on ${name} with this key. ${fix}`;
-    if (e instanceof OpenAI.APIConnectionError) return `Could not reach ${ai.baseURL}. ${fix}`;
-    return `${name} check failed: ${e instanceof Error ? e.message : String(e)}. ${fix}`;
+    fatal = explain(e, name, `${defaultChat.model} or ${ai.embeddingModel}`, fix);
   }
+  if (serverOpenai && serverOpenai !== defaultChat) {
+    try {
+      await ping(serverOpenai);
+    } catch (e) {
+      serverOpenaiUsable = false;
+      warning =
+        "The server's OpenAI key is not used (users can still add their own): " +
+        explain(e, "OpenAI", serverOpenai.model, "Run `sh scripts/use-openai.sh` to enter a working key, or `sh scripts/use-openai.sh off` to remove it.");
+    }
+  }
+  return { fatal, warning };
 }

@@ -27,6 +27,15 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export type User = { id: string; email: string };
 
+/** Which AI writes this user's answers, and which ones the server offers. */
+export type AiSettings = {
+  choice: "local" | "openai";
+  /** ready: false means OpenAI needs the user's own key first. */
+  options: { id: "local" | "openai"; label: string; model: string; ready: boolean }[];
+  /** e.g. "sk-…a1b2" when the user saved their own key; the key itself is never sent back. */
+  keyHint: string | null;
+};
+
 export type DocVersion = {
   id: string;
   version: number;

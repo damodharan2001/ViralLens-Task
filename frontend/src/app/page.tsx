@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { api, type User } from "@/lib/api";
+import { api, type AiSettings, type User } from "@/lib/api";
+import { AiSwitch } from "@/components/AiSwitch";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { ChatPanel } from "@/components/ChatPanel";
 import { useDocuments } from "@/lib/useDocuments";
@@ -12,15 +13,15 @@ export default function Home() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const documents = useDocuments();
-  const [aiInfo, setAiInfo] = useState<{ provider: "ollama" | "openai"; chatModel: string } | null>(null);
+  const [ai, setAi] = useState<AiSettings | null>(null);
 
   useEffect(() => {
-    api<{ user: User }>("/api/auth/me")
-      .then(({ user }) => setUser(user))
+    api<{ user: User; ai: AiSettings }>("/api/auth/me")
+      .then(({ user, ai }) => {
+        setUser(user);
+        setAi(ai);
+      })
       .catch(() => router.replace("/login"));
-    api<{ ai?: { provider: "ollama" | "openai"; chatModel: string } }>("/api/health")
-      .then(({ ai }) => setAiInfo(ai ?? null))
-      .catch(() => {});
   }, [router]);
 
   async function logout() {
@@ -34,26 +35,15 @@ export default function Home() {
 
   return (
     <main className="flex h-screen flex-col bg-zinc-50">
-      <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-6 py-3">
+      <header className="flex items-center justify-between gap-4 border-b border-zinc-200 bg-white px-6 py-3">
         <div className="flex items-center gap-3">
-          <span className="font-semibold text-zinc-900">Docs Chat</span>
-          {aiInfo && (
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs ${
-                aiInfo.provider === "openai" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"
-              }`}
-              title={
-                aiInfo.provider === "openai"
-                  ? "Answers come from OpenAI: your documents and questions are sent to OpenAI."
-                  : "Answers come from an open-source model running on this server: documents stay here."
-              }
-            >
-              {aiInfo.provider === "openai" ? `OpenAI · ${aiInfo.chatModel}` : "Local AI"}
-            </span>
-          )}
+          <span className="whitespace-nowrap font-semibold text-zinc-900">Docs Chat</span>
+          {ai && <AiSwitch ai={ai} onChange={setAi} />}
         </div>
-        <div className="flex items-center gap-4 text-sm">
-          <span className="text-zinc-600">{user.email}</span>
+        <div className="flex min-w-0 items-center gap-4 whitespace-nowrap text-sm">
+          <span className="hidden min-w-0 truncate text-zinc-600 lg:inline" title={user.email}>
+            {user.email}
+          </span>
           <button onClick={logout} className="font-medium text-zinc-900 underline">
             Sign out
           </button>

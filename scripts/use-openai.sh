@@ -1,8 +1,11 @@
 #!/bin/sh
-# Switch the app's AI between OpenAI and the local open-source models.
+# Make OpenAI available as a choice in the website's AI switch, or remove it.
 #
-#   sh scripts/use-openai.sh        ask for an OpenAI API key, check it, switch to OpenAI
-#   sh scripts/use-openai.sh off    switch back to local models (Ollama)
+#   sh scripts/use-openai.sh        ask for an OpenAI API key, check it, save it
+#   sh scripts/use-openai.sh off    remove the key; everyone is back on the local AI
+#
+# Each user then picks "Local AI" or "OpenAI" in the website header; the choice
+# applies only to their own questions.
 #
 # The key is typed hidden, checked against OpenAI, and saved only in .env
 # (gitignored, readable only by you). It is never printed or passed on a
@@ -11,32 +14,36 @@ set -eu
 cd "$(dirname "$0")/.."
 
 CHAT_MODEL=gpt-4o-mini
-EMBEDDING_MODEL=text-embedding-3-small
 API=https://api.openai.com/v1
 
-# Replace (or add) one KEY=value line in .env, keeping everything else.
-set_env() {
+# Remove one KEY=... line from .env, keeping everything else.
+unset_env() {
   touch .env
   chmod 600 .env
   grep -v "^$1=" .env > .env.tmp || true
-  printf '%s=%s\n' "$1" "$2" >> .env.tmp
   mv .env.tmp .env
   chmod 600 .env
+}
+
+# Replace (or add) one KEY=value line in .env.
+set_env() {
+  unset_env "$1"
+  printf '%s=%s\n' "$1" "$2" >> .env
 }
 
 restart_backend() {
   if docker compose ps --status running --services 2>/dev/null | grep -qx backend; then
     echo "Restarting the backend to apply it..."
     docker compose up -d backend >/dev/null
-    echo "Done. Documents are re-indexed for the new AI in the background; this can take a minute."
+    echo "Done. Reload the website."
   else
     echo "Start the app with: docker compose up --build"
   fi
 }
 
 if [ "${1:-}" = "off" ]; then
-  set_env LLM_PROVIDER ollama
-  echo "Switched to the local open-source models. Your OpenAI key stays in .env for next time."
+  unset_env OPENAI_API_KEY
+  echo "Removed the OpenAI key. Everyone's answers now come from the local AI."
   restart_backend
   exit 0
 fi
@@ -77,19 +84,17 @@ explain() {
     403|404) echo "This key can't use $2. Check the project's model permissions at https://platform.openai.com and rerun." ;;
     *) echo "OpenAI answered with HTTP $1 for $2:"; head -c 300 "$OUT"; echo ;;
   esac
-  echo "Nothing changed; the app still uses the same AI as before."
+  echo "Nothing changed."
   exit 1
 }
 
 echo "Checking the key with OpenAI..."
-STATUS=$(call embeddings "{\"model\":\"$EMBEDDING_MODEL\",\"input\":\"ok\",\"dimensions\":768}")
-[ "$STATUS" = 200 ] || explain "$STATUS" "$EMBEDDING_MODEL"
 STATUS=$(call chat/completions "{\"model\":\"$CHAT_MODEL\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"ok\"}]}")
 [ "$STATUS" = 200 ] || explain "$STATUS" "$CHAT_MODEL"
-echo "Key works ($CHAT_MODEL for answers, $EMBEDDING_MODEL for search)."
+echo "Key works ($CHAT_MODEL)."
 
 set_env OPENAI_API_KEY "$KEY"
-set_env LLM_PROVIDER openai
-echo "Saved to .env and switched to OpenAI."
-echo "Note: document text and questions are now sent to OpenAI. Switch back any time with: sh scripts/use-openai.sh off"
+echo "Saved to .env. OpenAI is now a choice in the AI switch at the top of the website."
+echo "Users who pick it send their questions, and the passages that match them, to OpenAI."
+echo "Remove it any time with: sh scripts/use-openai.sh off"
 restart_backend

@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { pool } from "../db/index.js";
+import { chatTargetFor } from "../lib/llm.js";
 import { answerQuestion, type Citation, type HistoryTurn } from "../chat/answer.js";
 import type { RetrievedChunk } from "../chat/retrieve.js";
 import { requireAuth, userIdOf } from "../middleware/requireAuth.js";
@@ -191,7 +192,7 @@ conversationsRouter.post("/:id/messages", async (req, res) => {
         onToken: (text) => sse(res, "token", { text }),
         onReset: () => sse(res, "reset", {}),
       },
-      { documentIds, signal: abort.signal },
+      { documentIds, signal: abort.signal, chat: await chatTargetFor(userId) },
     );
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO messages (conversation_id, user_id, role, content, citations, status)
