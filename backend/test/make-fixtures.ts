@@ -116,6 +116,33 @@ function leavePolicy(version: 1 | 2) {
   });
 }
 
+/**
+ * The layout that broke on a real brief: a title wrapped over two lines, a
+ * table with centred headers, and a row whose details cell wraps onto two
+ * lines with its label vertically centred between them.
+ */
+async function wrappedTable() {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage([612, 792]);
+  const t = (s: string, x: number, y: number, size = 11) => page.drawText(s, { x, y, size, font });
+  t("Project Brief: Build A Document", 72, 674, 23);
+  t("Assistant", 72, 644, 23);
+  t("Build an app where anyone can upload documents and ask questions about them.", 72, 612);
+  t("Item", 94, 557);
+  t("Details", 313, 557);
+  t("Deadline", 73, 516);
+  t("48 hours from receiving this brief", 143, 516);
+  t("Stack", 73, 467); // vertically centred between its cell's two lines
+  t("TypeScript throughout: a Next.js and Tailwind CSS frontend, an Express", 143, 474);
+  t("backend. Everything else is your choice", 140, 460);
+  t("AI tools", 73, 418);
+  t("Expected. Use any assistant you like", 143, 418);
+  t("The problem", 72, 366, 17);
+  t("People keep important information in documents.", 72, 337);
+  return pdf.save();
+}
+
 /** A page with no text layer at all, like a scanned document. */
 async function scanned() {
   const pdf = await PDFDocument.create();
@@ -128,4 +155,5 @@ await mkdir(OUT, { recursive: true });
 await writeFile(new URL("leave-policy-v1.pdf", OUT), await leavePolicy(1));
 await writeFile(new URL("leave-policy-v2.pdf", OUT), await leavePolicy(2));
 await writeFile(new URL("scanned.pdf", OUT), await scanned());
+await writeFile(new URL("wrapped-table.pdf", OUT), await wrappedTable());
 console.log("fixtures written");

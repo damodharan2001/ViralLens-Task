@@ -104,12 +104,17 @@ export async function parsePdf(buf: Buffer, onPage?: PageProgress): Promise<Pars
   return { pages, pageCount: pdf.numPages };
 }
 
-type Line = { y: number; size: number; cells: string[] };
+type Cell = { text: string; x0: number; x1: number };
+type Line = { y: number; size: number; cells: Cell[] };
+type Column = { x0: number; x1: number };
 
 /**
  * Rebuild reading order from positioned text: group items into lines by y,
  * then split each line into cells wherever there's a wide horizontal gap.
- * Consecutive multi-cell lines become a table.
+ * Lines with several cells start a table; later lines join it while their
+ * cells line up with its columns, so a cell that wraps onto several lines
+ * (with its row label vertically centred, as in many real documents) stays
+ * one row instead of breaking the table apart.
  */
 export function layoutToBlocks(items: Item[]): Block[] {
   if (!items.length) return [];
@@ -127,70 +132,156 @@ export function layoutToBlocks(items: Item[]): Block[] {
   const lines: Line[] = rawLines.map((ln) => {
     ln.sort((a, b) => a.x - b.x);
     const size = median(ln.map((i) => i.size));
-    const cells: string[] = [];
-    let cur = ln[0].str;
+    const cells: Cell[] = [];
+    let cur: Cell = { text: ln[0].str, x0: ln[0].x, x1: ln[0].x + ln[0].w };
     for (let i = 1; i < ln.length; i++) {
       const prev = ln[i - 1];
       const gap = ln[i].x - (prev.x + prev.w);
       if (gap > size * 1.5) {
         cells.push(cur);
-        cur = ln[i].str;
+        cur = { text: ln[i].str, x0: ln[i].x, x1: ln[i].x + ln[i].w };
       } else {
-        const needsSpace = gap > size * 0.15 && !cur.endsWith(" ") && !ln[i].str.startsWith(" ");
-        cur += (needsSpace ? " " : "") + ln[i].str;
+        const needsSpace = gap > size * 0.15 && !cur.text.endsWith(" ") && !ln[i].str.startsWith(" ");
+        cur = { text: cur.text + (needsSpace ? " " : "") + ln[i].str, x0: cur.x0, x1: ln[i].x + ln[i].w };
       }
     }
     cells.push(cur);
-    return { y: ln[0].y, size, cells: cells.map(clean).filter(Boolean) };
-  });
+    return {
+      y: ln[0].y,
+      size,
+      cells: cells.map((c) => ({ ...c, text: clean(c.text) })).filter((c) => c.text),
+    };
+  }).filter((l) => l.cells.length);
+
+  // Body text size = the most common line size; bigger lines are headings.
+  const bodySize = median(lines.map((l) => l.size));
+  const isHeading = (l: Line) => l.size > bodySize * 1.15 && l.cells.length === 1;
 
   const blocks: Block[] = [];
   let para: string[] = [];
-  let table: string[][] = [];
   const flushPara = () => {
     if (para.length) blocks.push({ kind: "text", text: joinLines(para) });
     para = [];
   };
+
+  // Table being built: rows of per-column text, and each column's x-span.
+  let rows: string[][] = [];
+  let columns: Column[] = [];
+  let rowHasLabel = false; // current row already has text in the first column
   const flushTable = () => {
+    const done = rows.map((r) => r.map((c) => clean(c)));
     // A lone "row" is just a line with a gap in it (e.g. "Name:    Value").
-    if (table.length >= 2) blocks.push({ kind: "table", rows: table });
-    else if (table.length === 1) para.push(table[0].join(" "));
-    table = [];
+    if (done.length >= 2) blocks.push({ kind: "table", rows: done });
+    else if (done.length === 1) para.push(done[0].filter(Boolean).join(" "));
+    rows = [];
+    columns = [];
   };
 
-  // Body text size = the most common line size; bigger lines are headings.
-  const bodySize = median(lines.map((l) => l.size));
+  /** Which column each cell belongs to, or null if the line doesn't fit the table. */
+  const fitColumns = (l: Line): number[] | null => {
+    const out: number[] = [];
+    for (const c of l.cells) {
+      let best = -1;
+      let bestScore = -Infinity;
+      columns.forEach((col, i) => {
+        const overlap = Math.min(c.x1, col.x1) - Math.max(c.x0, col.x0);
+        // Positive: overlapping width. Negative: distance between them.
+        if (overlap > bestScore) {
+          bestScore = overlap;
+          best = i;
+        }
+      });
+      if (best < 0 || bestScore < -l.size * 2) return null; // nowhere near a column
+      // A cell stretching across another column is prose, not a cell.
+      const spans = columns.filter((col) => Math.min(c.x1, col.x1) - Math.max(c.x0, col.x0) > l.size * 2).length;
+      if (spans > 1) return null;
+      out.push(best);
+    }
+    return new Set(out).size === out.length ? out : null;
+  };
+
+  const widen = (l: Line, cols: number[]) => {
+    l.cells.forEach((c, i) => {
+      const col = columns[cols[i]];
+      col.x0 = Math.min(col.x0, c.x0);
+      col.x1 = Math.max(col.x1, c.x1);
+    });
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
     const prev = lines[i - 1];
-    const bigGap = prev && prev.y - ln.y > Math.max(prev.size, ln.size) * 1.9;
-    const sizeChange = prev && Math.abs(prev.size - ln.size) > 0.5;
-    if (ln.cells.length >= 2) {
-      if (!table.length) flushPara();
-      table.push(ln.cells);
-    } else {
-      flushTable();
-      if (bigGap || sizeChange) flushPara();
-      const text = ln.cells[0] ?? "";
-      if (ln.size > bodySize * 1.15) {
-        // Headings stand alone, marked so the chunker can split on them.
-        flushPara();
-        blocks.push({ kind: "text", text: `## ${text}` });
+    const gap = prev ? prev.y - ln.y : 0;
+
+    if (isHeading(ln)) {
+      if (rows.length) flushTable();
+      flushPara();
+      const last = blocks[blocks.length - 1];
+      // A heading wrapped over several lines stays one heading.
+      if (prev && isHeading(prev) && Math.abs(prev.size - ln.size) < 0.5 && gap < ln.size * 2 && last?.kind === "text") {
+        last.text += " " + ln.cells[0].text;
       } else {
-        para.push(text);
+        blocks.push({ kind: "text", text: `## ${ln.cells[0].text}` });
       }
+      continue;
     }
+
+    if (rows.length) {
+      const cols = fitColumns(ln);
+      if (cols) {
+        const hasLabel = cols.includes(0);
+        // New row after a clear vertical gap, or when a second label appears.
+        // Otherwise the line continues the current row (a wrapped cell, or a
+        // label centred between its cell's lines).
+        const newRow = gap > ln.size * 1.5 || (hasLabel && rowHasLabel);
+        if (newRow) {
+          rows.push(columns.map(() => ""));
+          rowHasLabel = false;
+        }
+        const row = rows[rows.length - 1];
+        ln.cells.forEach((c, k) => {
+          row[cols[k]] = row[cols[k]] ? `${row[cols[k]]} ${c.text}` : c.text;
+        });
+        rowHasLabel ||= hasLabel;
+        widen(ln, cols);
+        continue;
+      }
+      flushTable();
+    }
+
+    if (ln.cells.length >= 2) {
+      // Start a table.
+      flushPara();
+      columns = ln.cells.map((c) => ({ x0: c.x0, x1: c.x1 }));
+      rows = [ln.cells.map((c) => c.text)];
+      rowHasLabel = true;
+      continue;
+    }
+
+    const bigGap = prev && gap > Math.max(prev.size, ln.size) * 1.9;
+    const sizeChange = prev && Math.abs(prev.size - ln.size) > 0.5;
+    if (bigGap || sizeChange) flushPara();
+    para.push(ln.cells[0].text);
   }
-  flushTable();
+  if (rows.length) flushTable();
   flushPara();
   return blocks;
 }
 
-/** Join wrapped lines, re-joining words hyphenated across a line break. */
+/**
+ * Bump when parsing or chunking changes in a way that improves results:
+ * re-uploading an identical file is then processed again instead of being
+ * skipped as unchanged. History: 2 = multi-line table cells, wrapped titles.
+ */
+export const PARSER_VERSION = 2;
+
+const BULLET = /^[●•▪◦‣∙·*-]\s+/;
+
+/** Join wrapped lines, re-joining words hyphenated across a line break. Bullets stay on their own lines. */
 function joinLines(lines: string[]): string {
   return lines.reduce((acc, l) => {
-    if (!acc) return l;
+    if (!acc) return l.replace(BULLET, "- ");
+    if (BULLET.test(l)) return acc + "\n" + l.replace(BULLET, "- ");
     if (/[a-z]-$/.test(acc) && /^[a-z]/.test(l)) return acc.slice(0, -1) + l;
     return acc + " " + l;
   }, "");

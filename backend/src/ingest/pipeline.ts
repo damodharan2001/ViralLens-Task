@@ -1,7 +1,7 @@
 import { pool, tx } from "../db/index.js";
 import { currentEmbeddingSpace, embedDocuments, toVector } from "../lib/llm.js";
 import { chunkDocument, embedTextFor } from "./chunk.js";
-import { type FileKind, parseDocument } from "./parse.js";
+import { type FileKind, parseDocument, PARSER_VERSION } from "./parse.js";
 import { UserFacingError } from "./types.js";
 import { summarizeVersion } from "./summarize.js";
 import { findWarnings } from "./warnings.js";
@@ -146,9 +146,9 @@ export async function processJob(job: Job): Promise<void> {
         `UPDATE document_versions
          SET status = 'ready', is_current = true, page_count = $2, error = NULL, embedding_space_id = $3,
              warnings = $4, summary_status = 'pending', stage = NULL, progress = '{}',
-             chunk_count = $5, table_count = $6
+             chunk_count = $5, table_count = $6, parser_version = $7
          WHERE id = $1`,
-        [job.versionId, parsed.pageCount, spaceId, JSON.stringify(warnings), chunks.length, tableCount],
+        [job.versionId, parsed.pageCount, spaceId, JSON.stringify(warnings), chunks.length, tableCount, PARSER_VERSION],
       );
       return "ready";
     });

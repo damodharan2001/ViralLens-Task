@@ -103,7 +103,11 @@ function toUnits(doc: ParsedDocument): Unit[] {
       if (block.kind === "text") {
         lastTable = null;
         if (block.text.startsWith("## ")) {
-          section = block.text;
+          // A heading directly followed by another (a title, then "1. Intro")
+          // would otherwise be lost: keep both as the section label.
+          const lastUnit = units[units.length - 1];
+          const sectionHasText = lastUnit !== undefined && lastUnit.section === section;
+          section = section && !sectionHasText ? `${section}\n${block.text}` : block.text;
           return;
         }
         for (const piece of splitLongText(block.text, TARGET_CHARS)) {

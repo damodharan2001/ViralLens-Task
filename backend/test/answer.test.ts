@@ -4,6 +4,8 @@ import {
   formatSources,
   hasSubstance,
   isOverviewQuestion,
+  isYesNoQuestion,
+  yesNoTopic,
   passesGate,
   removeUnsupportedNumbers,
   stripInvalidCitations,
@@ -150,5 +152,29 @@ describe("questions about the whole document", () => {
     ]) {
       expect(isOverviewQuestion(q), q).toBe(false);
     }
+  });
+});
+
+describe("yes/no questions", () => {
+  it("are recognised, including with typos at the end", () => {
+    for (const q of ["is is necessary to have express js", "Is Express required?", "Do I have to use Express?", "Can I bring my dog?", "Must claims be filed in 30 days?"]) {
+      expect(isYesNoQuestion(q), q).toBe(true);
+    }
+  });
+  it("other questions are not", () => {
+    for (const q of ["What is the deadline?", "How many days of leave?", "Which stack?", "Isolation rules?", "Docker setup steps"]) {
+      expect(isYesNoQuestion(q), q).toBe(false);
+    }
+  });
+});
+
+describe("yes/no question topics", () => {
+  it("reduce a yes/no question to what it's about", () => {
+    expect(yesNoTopic("Do I have to use Express?")).toBe("Express");
+    expect(yesNoTopic("Is Express required for the backend?")).toBe("Express required for the backend");
+    expect(yesNoTopic("is is necessary to have express js")).toBe("express js");
+    expect(yesNoTopic("Is a demo video required?")).toBe("a demo video required");
+    expect(yesNoTopic("Do I need to use Kubernetes?")).toBe("Kubernetes");
+    expect(yesNoTopic("Is there a dress code?")).toBe("a dress code");
   });
 });

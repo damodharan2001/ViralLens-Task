@@ -126,3 +126,46 @@ describe("chunking", () => {
     expect(parts.join(" ")).toBe(text);
   });
 });
+
+describe("real-world layout: wrapped title, table with multi-line cells", () => {
+  it("keeps a title wrapped over two lines as one heading", async () => {
+    const doc = await parsePdf(await fixture("wrapped-table.pdf"));
+    const texts = doc.pages[0].blocks.flatMap((b) => (b.kind === "text" ? [b.text] : []));
+    expect(texts[0]).toBe("## Project Brief: Build A Document Assistant");
+  });
+
+  it("rebuilds rows whose cell wraps, with the label centred between its lines", async () => {
+    const doc = await parsePdf(await fixture("wrapped-table.pdf"));
+    const tables = doc.pages[0].blocks.filter((b) => b.kind === "table");
+    expect(tables).toHaveLength(1);
+    expect(tables[0]).toMatchObject({
+      rows: [
+        ["Item", "Details"],
+        ["Deadline", "48 hours from receiving this brief"],
+        ["Stack", "TypeScript throughout: a Next.js and Tailwind CSS frontend, an Express backend. Everything else is your choice"],
+        ["AI tools", "Expected. Use any assistant you like"],
+      ],
+    });
+  });
+
+  it("text after the table is not swallowed into it", async () => {
+    const doc = await parsePdf(await fixture("wrapped-table.pdf"));
+    const texts = doc.pages[0].blocks.flatMap((b) => (b.kind === "text" ? [b.text] : []));
+    expect(texts).toContain("## The problem");
+    expect(texts).toContain("People keep important information in documents.");
+  });
+});
+
+describe("headings with nothing between them", () => {
+  it("keeps a document title that is directly followed by a section heading", () => {
+    const doc: ParsedDocument = {
+      pageCount: 1,
+      pages: [{ page: 1, blocks: [
+        { kind: "text", text: "## Employee Handbook" },
+        { kind: "text", text: "## 1. Introduction" },
+        { kind: "text", text: "Welcome to the company." },
+      ] }],
+    };
+    expect(chunkDocument(doc, "Handbook")[0].content).toBe("## Employee Handbook\n## 1. Introduction\n\nWelcome to the company.");
+  });
+});

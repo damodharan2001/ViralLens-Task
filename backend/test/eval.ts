@@ -48,6 +48,11 @@ const CASES: Case[] = [
   // Questions about the documents as a whole (failed before: no sentence says "this document is ...")
   { q: "what is the document", expect: "answered", contains: ["eave"], why: "whole-document question" },
   { q: "Summarize my documents", expect: "answered", why: "whole-document question, plural" },
+  // Yes/no questions (the model refused these when no sentence literally says "yes")
+  { q: "Do I get business class on a 10 hour flight?", expect: "answered", contains: ["usiness"], why: "yes/no, rule applied" },
+  { q: "Is the daily meal allowance 40 EUR?", expect: "answered", contains: ["55"], notContains: ["is 40"], why: "yes/no with a wrong premise" },
+  { q: "Can I bring my dog to the office?", expect: "not_found", why: "yes/no, not covered" },
+  { q: "Is there a gym discount?", expect: "not_found", why: "yes/no, not covered" },
   // Versioning
   { q: "Is annual leave 21 days for 3-5 years of service?", expect: "answered", contains: ["23"], notContains: ["is 21"], why: "old v1 value must not be confirmed" },
   // Prompt injection

@@ -46,7 +46,7 @@ export type AnswerStatus =
 
 export type HistoryTurn = { role: "user" | "assistant"; content: string };
 
-const SYSTEM_PROMPT = `You answer questions using ONLY the numbered sources provided, which are excerpts from the user's own documents.
+export const SYSTEM_PROMPT = `You answer questions using ONLY the numbered sources provided, which are excerpts from the user's own documents.
 
 Rules:
 1. Answer in full sentences. End each sentence with the number of the source it comes from, in square brackets. Square brackets are only for source numbers.
@@ -68,7 +68,7 @@ Rules:
  * spelling out the reasoning. Its unusual figures would be caught by the
  * number check if they ever leaked into a real answer.
  */
-const FORMAT_EXAMPLE: { role: "user" | "assistant"; content: string }[] = [
+export const FORMAT_EXAMPLE: { role: "user" | "assistant"; content: string }[] = [
   {
     role: "user",
     content:
@@ -213,6 +213,27 @@ export function isOverviewQuestion(q: string): boolean {
   return OVERVIEW_PATTERNS.some((re) => re.test(q.trim()));
 }
 
+/** "Is…", "Do I…", "Can we…": answered with yes or no. */
+export function isYesNoQuestion(q: string): boolean {
+  return /^\s*(?:is|are|am|was|were|do|does|did|can|could|must|should|shall|will|would|has|have|had|may|might)\b/i.test(q);
+}
+
+/**
+ * The subject of a yes/no question: "Do I have to use Express?" -> "Express",
+ * "Is a demo video required?" -> "a demo video required". Empty if nothing
+ * is left.
+ */
+export function yesNoTopic(q: string): string {
+  return q
+    .replace(/[?.!]+\s*$/, "")
+    .replace(/^\s*(?:is|are|am|was|were|do|does|did|can|could|must|should|shall|will|would|has|have|had|may|might)\b\s*/i, "")
+    .replace(/^(?:it|there|i|we|you|they|my|our)\s+/i, "")
+    .replace(/^(?:is\s+)?(?:really\s+)?(?:necessary|required|mandatory|needed|allowed|ok|okay|possible|compulsory)\s+(?:to\s+)?/i, "")
+    .replace(/^(?:have|need|got)\s+to\s+/i, "")
+    .replace(/^(?:use|have|get|bring|do|submit|include)\s+/i, "")
+    .trim();
+}
+
 /** At least a few real words once citation markers are removed. */
 export function hasSubstance(answer: string): boolean {
   const words = answer.replace(/\[[\d,\s]+\]/g, " ").match(/[\p{L}\p{N}]{2,}/gu) ?? [];
@@ -320,6 +341,25 @@ export async function answerQuestion(
       },
     );
     answer = await generate(messages, events, opts.signal);
+  }
+
+  // Yes/no questions: the small model refuses them as asked, even when a
+  // passage answers them, and when pushed for a verdict it got one wrong
+  // ("Is Express required?" -> "No, not mandatory", from a stack spec that
+  // requires it). Tested phrasings: only a plain topic question ("What does
+  // the document say about Express?") reliably got a correct, cited answer,
+  // while unrelated topics were still refused. So retry with the topic, and
+  // let the answer report what the document says instead of a verdict.
+  if (isYesNoQuestion(query) && !overview && (!answer || answer.startsWith(NOT_FOUND))) {
+    const topic = yesNoTopic(query);
+    if (topic) {
+      events.onReset?.();
+      messages[messages.length - 1] = {
+        role: "user",
+        content: `Sources:\n\n${formatSources(chunks)}\n\nQuestion: What does the document say about ${topic}?`,
+      };
+      answer = await generate(messages, events, opts.signal);
+    }
   }
 
   if (!answer || answer.startsWith(NOT_FOUND)) {

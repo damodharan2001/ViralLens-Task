@@ -4,7 +4,7 @@ import multer from "multer";
 import { z } from "zod";
 import { config } from "../config.js";
 import { pool, tx } from "../db/index.js";
-import { detectKind, SUPPORTED_TYPES } from "../ingest/parse.js";
+import { detectKind, PARSER_VERSION, SUPPORTED_TYPES } from "../ingest/parse.js";
 import { dropQueuedJobs, enqueue } from "../ingest/pipeline.js";
 import { currentEmbeddingSpace } from "../lib/llm.js";
 import { requireAuth, userIdOf } from "../middleware/requireAuth.js";
@@ -90,8 +90,8 @@ documentsRouter.post("/", receiveFile, async (req, res) => {
       if (!rows[0]) return { status: 404 as const, body: { error: "Document not found." } };
       title = rows[0].title;
 
-      const { rows: cur } = await c.query<{ sha256: string; status: string }>(
-        `SELECT sha256, status FROM document_versions
+      const { rows: cur } = await c.query<{ sha256: string; status: string; parser_version: number }>(
+        `SELECT sha256, status, parser_version FROM document_versions
          WHERE document_id = $1 AND (is_current OR status = 'processing')`,
         [docId],
       );
@@ -101,7 +101,8 @@ documentsRouter.post("/", receiveFile, async (req, res) => {
           body: { error: "A new version of this document is still processing. Wait for it to finish." },
         };
       }
-      if (cur.some((v) => v.sha256 === sha256)) {
+      // Identical file: skip, unless the parser has improved since it was read.
+      if (cur.some((v) => v.sha256 === sha256 && v.parser_version >= PARSER_VERSION)) {
         return { status: 200 as const, body: { unchanged: true, documentId: docId } };
       }
     } else {

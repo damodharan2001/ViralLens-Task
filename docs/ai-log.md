@@ -136,3 +136,33 @@ whole-document questions, so it never caught this.
 as "what does the document say about deletion?") and answered from each
 document's opening passages; uncited summaries of those passages are allowed,
 with the number check still applied. Two such questions were added to the eval.
+
+## 10. A real PDF broke the parser, and the model's yes/no answers were wrong when pushed
+
+**What happened:** "Is it necessary to have Express?" was refused on the real
+take-home brief. Tracing it found two separate problems.
+
+1. *Parser.* In the brief's table, the "Stack" details cell wraps onto two lines
+   and its label is vertically centred between them. The parser handled one
+   line at a time, broke the table apart, and stored "an Express **Stack**
+   backend". A two-line title also lost its first line. Every synthetic test
+   PDF had single-line cells, so no test caught it.
+2. *Model.* With clean text, the 3B model still refused yes/no questions. Two
+   prompt changes made no difference, and asking it for a yes/no verdict
+   produced a confidently **wrong** one ("No, Express is not mandatory").
+
+**How it was caught:** The user asked the question in the app. Then, instead of
+more prompt edits, a direct experiment: same passage, 8 phrasings, with and
+without the worked example, with 1 vs 4 passages. Only a plain topic question
+("What does the document say about Express?") reliably got a correct, cited
+answer.
+
+**Fix:** Tables now track column spans, so wrapped cells and centred labels
+stay in one row; consecutive heading lines merge. A committed test PDF
+reproduces the layout. Refused yes/no questions are retried as topic questions,
+and the answer reports what the document says instead of a verdict. A parser
+version is stored, so re-uploading an identical file after a parser fix
+re-processes it instead of being skipped.
+
+**Lesson:** Two rounds of prompt changes based on guesses did nothing. The
+experiment that compared phrasings found the answer in one run.

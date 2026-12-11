@@ -115,3 +115,6 @@ ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS stage text;
 ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS progress jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS chunk_count int;
 ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS table_count int;
+
+-- Which parser version produced this version's text (see PARSER_VERSION).
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS parser_version int NOT NULL DEFAULT 1;

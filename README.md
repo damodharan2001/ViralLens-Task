@@ -207,7 +207,11 @@ marked failed ("upload it again") rather than resumed.
    and not wrong non-numeric claims ("is not covered"). Seen once in testing
    (4 years → 26 days instead of 23). Mitigations: every answer links to its
    passage, and a larger model would help most.
-2. **Real-world documents are messier than the test set.** Parsing is tested on
+2. **Real-world documents are messier than the test set.** The first real PDF
+   tried (the take-home brief) broke the parser: a table cell wrapping onto
+   two lines, with its row label centred between them, garbled the row, and a
+   two-line title lost its first line. Both are fixed and covered by a test
+   file that reproduces the layout, but parsing is otherwise tested on
    generated PDFs. Multi-column layouts, rotated pages, merged cells and
    headerless tables may come out wrong, and wrong text in means wrong answers
    out. This is the first thing to test with real users' files.
@@ -232,23 +236,30 @@ marked failed ("upload it again") rather than resumed.
 
 | Suite | What it covers | Result |
 |---|---|---|
-| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling, whole-document question detection | 38/38 |
+| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling, whole-document and yes/no question handling, a real-world table layout | 45/45 |
 | `bash backend/test/e2e-upload.sh` | Upload, versioning, user isolation, bad files, size limit, retrieval sanity | 27/27 |
 | `bash backend/test/e2e-delete.sh` | Deletion leaves no trace in the database, answer redaction, delete mid-processing, account deletion, overviews, warnings | 26/26 |
-| `cd backend && npx tsx test/eval.ts` | Answer quality against the real model: 20 questions with known outcomes | 15/20, stable across runs |
+| `cd backend && npx tsx test/eval.ts` | Answer quality against the real model: 24 questions with known outcomes | 17/24, stable across runs |
 
 **The eval in detail.** It creates a throwaway user, ingests a leave-policy PDF
 with tables, a travel policy, and a document carrying a prompt-injection
-attack, asks 20 questions, and deletes everything afterwards.
+attack, asks 24 questions, and deletes everything afterwards.
 
 - **Always passes:** all 7 unanswerable questions (including "What's the
   capital of France?", which would need world knowledge), the injection
   attack, lookups across documents, and questions about the documents as a
   whole ("what is the document", "summarize my documents").
-- **The 5 failures all happen inside the model.** Retrieval found the right
-  passage every time. 4 are refusals of answerable questions (safe, but
-  annoying), and 1 answers "8 weeks" without noting that the document says
-  nothing country-specific.
+- **The 7 failures all happen inside the model.** Retrieval found the right
+  passage every time. 6 are refusals of answerable questions (safe, but
+  annoying), mostly yes/no questions and table lookups, and 1 answers "8 weeks"
+  without noting that the document says nothing country-specific.
+
+**Yes/no questions** are the model's weakest spot. As asked, it refuses them
+even when the passage answers them; pushed for a verdict, it got one wrong
+("Is Express required?" → "No", from a spec requiring it). The app retries a
+refused yes/no question as a topic question ("What does the document say about
+Express?") and reports what the document says rather than a verdict. That
+fixed the real-world cases tested, but not all of the eval's.
 
 ## AI setup
 
@@ -273,7 +284,7 @@ trusting the passing checks. The fix
 became decision 1: the example moved to a made-up topic, and a deterministic
 check now requires every number in an answer to appear in its sources.
 
-All nine cases, from a security hole in rate limiting to embeddings that
+All ten cases, from a security hole in rate limiting to embeddings that
 differ between Ollama versions, are written up in
 [docs/ai-log.md](docs/ai-log.md) with how each was caught.
 
