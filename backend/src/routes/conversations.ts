@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { pool } from "../db/index.js";
-import { chatTargetFor } from "../lib/llm.js";
+import { chatTargetFor, describeChatFailure } from "../lib/llm.js";
 import { answerQuestion, type Citation, type HistoryTurn } from "../chat/answer.js";
 import type { RetrievedChunk } from "../chat/retrieve.js";
 import { requireAuth, userIdOf } from "../middleware/requireAuth.js";
@@ -182,6 +182,7 @@ conversationsRouter.post("/:id/messages", async (req, res) => {
   const abort = new AbortController();
   res.on("close", () => abort.abort());
 
+  const chat = await chatTargetFor(userId);
   try {
     const result = await answerQuestion(
       userId,
@@ -192,7 +193,7 @@ conversationsRouter.post("/:id/messages", async (req, res) => {
         onToken: (text) => sse(res, "token", { text }),
         onReset: () => sse(res, "reset", {}),
       },
-      { documentIds, signal: abort.signal, chat: await chatTargetFor(userId) },
+      { documentIds, signal: abort.signal, chat },
     );
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO messages (conversation_id, user_id, role, content, citations, status)
@@ -207,8 +208,9 @@ conversationsRouter.post("/:id/messages", async (req, res) => {
     });
   } catch (e) {
     if (!abort.signal.aborted) {
-      console.error("answer failed:", e);
-      sse(res, "error", { error: "Something went wrong while answering. Try again." });
+      const failure = describeChatFailure(e, chat);
+      console.error("answer failed:", failure.log);
+      sse(res, "error", { error: failure.message });
     }
   } finally {
     res.end();

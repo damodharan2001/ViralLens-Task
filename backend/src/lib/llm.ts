@@ -222,3 +222,26 @@ export async function checkAiProvider(): Promise<{ fatal: string | null; warning
   }
   return { fatal, warning };
 }
+
+/**
+ * What to tell a user whose answer failed, and a log line without secrets.
+ * OpenAI failures are usually fixable by the user (credit, key, wait), so
+ * say how instead of "something went wrong".
+ */
+export function describeChatFailure(e: unknown, chat: ChatTarget): { message: string; log: string } {
+  const generic = "Something went wrong while answering. Try again.";
+  if (!(e instanceof OpenAI.APIError)) return { message: generic, log: String(e instanceof Error ? e.stack : e) };
+  // OpenAI's messages can echo part of the key; never log or show them raw.
+  const log = `${chat.choice} ${chat.model}: HTTP ${e.status ?? "-"} ${e.type ?? ""} ${(e.message ?? "").replace(/sk-[\w*-]+/g, "sk-<redacted>")}`;
+  if (chat.choice !== "openai") return { message: generic, log };
+  const orLocal = "or switch to Local AI at the top of the page.";
+  if (e instanceof OpenAI.RateLimitError && (e.code === "insufficient_quota" || /quota|credit|billing/i.test(e.message)))
+    return { message: `Your OpenAI account has no credit left. Add credit at platform.openai.com/settings/organization/billing, ${orLocal}`, log };
+  if (e instanceof OpenAI.AuthenticationError)
+    return { message: `OpenAI no longer accepts your API key. Replace it (Key at the top of the page), ${orLocal}`, log };
+  if (e instanceof OpenAI.RateLimitError)
+    return { message: `OpenAI is limiting requests for your key right now. Wait a minute and try again, ${orLocal}`, log };
+  if (e instanceof OpenAI.NotFoundError || e instanceof OpenAI.PermissionDeniedError)
+    return { message: `Your OpenAI key can't use ${chat.model}. Check the key's permissions at platform.openai.com, ${orLocal}`, log };
+  return { message: `OpenAI didn't answer. Try again in a moment, ${orLocal}`, log };
+}

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { pool } from "../db/index.js";
-import { chatTargetFor } from "../lib/llm.js";
+import { chatTargetFor, describeChatFailure } from "../lib/llm.js";
 import { answerQuestion, removeUnsupportedNumbers } from "../chat/answer.js";
 
 /** Characters of document text the summary is based on (fits the 8K context). */
@@ -123,7 +123,7 @@ export async function summarizeVersion(versionId: string): Promise<void> {
       [versionId, summary, JSON.stringify(questions), partial ? "ready_partial" : "ready"],
     );
   } catch (e) {
-    console.error(`summary ${versionId} failed:`, (e as Error).message);
+    console.error(`summary ${versionId} failed:`, describeChatFailure(e, chat).log);
     await pool.query("UPDATE document_versions SET summary_status = 'failed' WHERE id = $1", [versionId]);
   }
 }
