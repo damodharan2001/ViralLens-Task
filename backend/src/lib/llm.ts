@@ -1,18 +1,18 @@
 import OpenAI from "openai";
-import { config, EMBEDDING_DIM } from "../config.js";
+import { ai, EMBEDDING_DIM } from "../config.js";
 import { pool } from "../db/index.js";
 
-/** Any OpenAI-compatible server; by default the local Ollama container. */
+/** Ollama (default) or OpenAI, per LLM_PROVIDER; both speak the OpenAI API. */
 export const llm = new OpenAI({
-  baseURL: config.LLM_BASE_URL,
-  apiKey: config.LLM_API_KEY,
+  baseURL: ai.baseURL,
+  apiKey: ai.apiKey,
   timeout: 120_000,
   maxRetries: 2,
 });
 
 // nomic-embed-text is trained with task prefixes; without them retrieval
 // quality drops noticeably. Other models get the text as-is.
-const usesNomicPrefixes = config.EMBEDDING_MODEL.includes("nomic");
+const usesNomicPrefixes = ai.embeddingModel.includes("nomic");
 const docPrefix = usesNomicPrefixes ? "search_document: " : "";
 const queryPrefix = usesNomicPrefixes ? "search_query: " : "";
 
@@ -22,15 +22,16 @@ async function embed(inputs: string[], onProgress?: (done: number, total: number
   const out: number[][] = [];
   for (let i = 0; i < inputs.length; i += BATCH) {
     const res = await llm.embeddings.create({
-      model: config.EMBEDDING_MODEL,
+      model: ai.embeddingModel,
       input: inputs.slice(i, i + BATCH),
+      ...(ai.embeddingDimensions ? { dimensions: ai.embeddingDimensions } : {}),
     });
     // Keep input order even if the server reorders.
     const batch = [...res.data].sort((a, b) => a.index - b.index).map((d) => d.embedding);
     for (const v of batch) {
       if (v.length !== EMBEDDING_DIM) {
         throw new Error(
-          `Embedding model ${config.EMBEDDING_MODEL} returned ${v.length} dimensions, ` +
+          `Embedding model ${ai.embeddingModel} returned ${v.length} dimensions, ` +
             `but the database expects ${EMBEDDING_DIM}. Use a ${EMBEDDING_DIM}-dim model or change EMBEDDING_DIM and the schema.`,
         );
       }
@@ -67,18 +68,44 @@ export function currentEmbeddingSpace(): Promise<number> {
       `SELECT id FROM embedding_spaces
        WHERE model = $1 AND (probe <=> $2::vector) < $3
        ORDER BY probe <=> $2::vector LIMIT 1`,
-      [config.EMBEDDING_MODEL, vec, SAME_SPACE_MAX_DISTANCE],
+      [ai.embeddingModel, vec, SAME_SPACE_MAX_DISTANCE],
     );
     if (rows[0]) return rows[0].id;
     const ins = await pool.query<{ id: number }>(
       "INSERT INTO embedding_spaces (model, probe) VALUES ($1, $2::vector) RETURNING id",
-      [config.EMBEDDING_MODEL, vec],
+      [ai.embeddingModel, vec],
     );
-    console.log(`new embedding space ${ins.rows[0].id} (${config.EMBEDDING_MODEL} @ ${config.LLM_BASE_URL})`);
+    console.log(`new embedding space ${ins.rows[0].id} (${ai.embeddingModel} @ ${ai.baseURL})`);
     return ins.rows[0].id;
   })().catch((e) => {
     spacePromise = null;
     throw e;
   });
   return spacePromise;
+}
+
+/**
+ * One tiny embedding and one 1-token chat call, so a wrong key, an account
+ * without credit or a missing model shows up at startup as a sentence saying
+ * what to do, not as a failed upload later. Returns that sentence, or null.
+ */
+export async function checkAiProvider(): Promise<string | null> {
+  const name = ai.provider === "openai" ? "OpenAI" : "Ollama";
+  const fix =
+    ai.provider === "openai"
+      ? "Run `sh scripts/use-openai.sh` to enter a working key, or `sh scripts/use-openai.sh off` to go back to the local models."
+      : "Check that Ollama is running and the models are pulled (see README).";
+  try {
+    await embed(["ok"]);
+    await llm.chat.completions.create({ model: ai.chatModel, max_tokens: 1, messages: [{ role: "user", content: "ok" }] });
+    return null;
+  } catch (e) {
+    if (e instanceof OpenAI.AuthenticationError) return `${name} rejected the API key. ${fix}`;
+    if (e instanceof OpenAI.RateLimitError && /quota|billing/i.test(e.message))
+      return `The ${name} account has no credit left (insufficient quota). Add billing, or ${fix}`;
+    if (e instanceof OpenAI.NotFoundError || e instanceof OpenAI.PermissionDeniedError)
+      return `Model ${ai.chatModel} or ${ai.embeddingModel} is not available on ${name} with this key. ${fix}`;
+    if (e instanceof OpenAI.APIConnectionError) return `Could not reach ${ai.baseURL}. ${fix}`;
+    return `${name} check failed: ${e instanceof Error ? e.message : String(e)}. ${fix}`;
+  }
 }

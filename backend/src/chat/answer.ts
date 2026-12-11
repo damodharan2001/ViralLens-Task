@@ -1,4 +1,4 @@
-import { config } from "../config.js";
+import { ai } from "../config.js";
 import { llm } from "../lib/llm.js";
 import { openingPassages, retrieve, type RetrievedChunk } from "./retrieve.js";
 
@@ -15,7 +15,7 @@ import { openingPassages, retrieve, type RetrievedChunk } from "./retrieve.js";
  * unrelated (saving a model call), and wrongly blocking a real answer is
  * the failure it avoids. A keyword match earns a little slack.
  */
-export const MAX_DISTANCE = config.RELEVANCE_MAX_DISTANCE;
+export const MAX_DISTANCE = ai.relevanceMaxDistance;
 const KEYWORD_SLACK = 0.05;
 /**
  * Also drop chunks much worse than the best match: they rarely help, and
@@ -102,7 +102,7 @@ export async function standaloneQuestion(history: HistoryTurn[], question: strin
     .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.content.slice(0, 500)}`)
     .join("\n");
   const res = await llm.chat.completions.create({
-    model: config.CHAT_MODEL,
+    model: ai.chatModel,
     temperature: 0,
     max_tokens: 100,
     messages: [
@@ -405,7 +405,7 @@ async function generate(
   signal?: AbortSignal,
 ): Promise<string> {
   const stream = await llm.chat.completions.create(
-    { model: config.CHAT_MODEL, temperature: 0, max_tokens: 700, stream: true, messages },
+    { model: ai.chatModel, temperature: 0, max_tokens: 700, stream: true, messages },
     { signal },
   );
   // Hold back output while it could still be the NOT_FOUND sentinel, so the

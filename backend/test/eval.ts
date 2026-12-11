@@ -4,6 +4,7 @@
  * with known outcomes, prints a scorecard, then deletes everything.
  *
  *   npx tsx test/eval.ts        (needs DATABASE_URL and a reachable LLM_BASE_URL)
+ *   LLM_PROVIDER=openai OPENAI_API_KEY=... npx tsx test/eval.ts   (against OpenAI)
  */
 import { readFile } from "node:fs/promises";
 import { pool } from "../src/db/index.js";

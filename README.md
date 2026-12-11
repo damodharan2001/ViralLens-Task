@@ -51,10 +51,34 @@ Then open http://localhost:3000 and create an account.
   Answers then take 1–5 seconds, and a 3-page PDF about 1 second.
 - **Ports 3000 or 4000 taken?** `FRONTEND_PORT=3100 BACKEND_PORT=4100 docker compose up --build`
 
+### Switch to OpenAI (optional)
+
+The local 3B model is free and private but refuses some questions it could
+answer (see the eval below). To use OpenAI's models instead:
+
+```bash
+sh scripts/use-openai.sh
+```
+
+It asks for your API key (typing is hidden), checks it with OpenAI (a wrong
+key, an account with no credit, or a missing model each get a plain message
+and change nothing), saves it in `.env`, and restarts the backend. Answers
+then come from `gpt-4o-mini` and search uses `text-embedding-3-small`; your
+documents are re-indexed for it in the background. The header shows which AI
+is answering. **With OpenAI, document text and questions are sent to OpenAI.**
+
+To go back to the local models:
+
+```bash
+sh scripts/use-openai.sh off
+```
+
+The backend also checks the key when it starts, and stops with the reason
+if OpenAI rejects it, rather than failing every upload later.
+
 All settings are optional and listed in [.env.example](.env.example). Any
-OpenAI-compatible API works in place of Ollama by setting `LLM_BASE_URL`,
-`LLM_API_KEY` and the model names. Note that a hosted API means document text
-is sent to that provider.
+other OpenAI-compatible server works through `LLM_BASE_URL`, `LLM_API_KEY`
+and the model names.
 
 ## What early users asked for, and what the app does
 
@@ -145,8 +169,10 @@ documents never leave the machine, which is the strongest privacy answer.
 *Trade-off:* a 3B model is far weaker than hosted models: slower on CPU, more
 over-refusals, and it can misread table rows. A 7B model would likely fix
 most eval failures; I kept 3B (untested at 7B) so the default stays usable on
-ordinary CPU-only machines. The code talks to any
-OpenAI-compatible API, so swapping is configuration, not code.
+ordinary CPU-only machines. OpenAI is one switch away
+(`sh scripts/use-openai.sh`) for anyone who prefers accuracy over keeping
+documents local; the choice belongs to whoever runs the app, so it's a setting,
+not something each user picks.
 
 **3. One store: Postgres with pgvector.** Documents, chunks, vectors and chats
 live in one database, so scoping by user is a `WHERE` clause, switching
@@ -229,8 +255,9 @@ marked failed ("upload it again") rather than resumed.
    after Postgres's automatic cleanup (vacuum), and any deployment would need
    backups with a deletion policy. In this local setup there are no backups.
 7. **Relevance tuning depends on the model.** The relevance threshold was
-   calibrated for `nomic-embed-text`; a different embedding model needs
-   re-calibration (`RELEVANCE_MAX_DISTANCE`).
+   calibrated for `nomic-embed-text`. The OpenAI default (0.7) is a looser
+   starting point, not a calibrated value; any other embedding model needs its
+   own (`RELEVANCE_MAX_DISTANCE`). The answer checks still apply either way.
 
 ## How it's tested
 

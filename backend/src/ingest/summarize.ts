@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { config } from "../config.js";
+import { ai } from "../config.js";
 import { pool } from "../db/index.js";
 import { llm } from "../lib/llm.js";
 import { answerQuestion, removeUnsupportedNumbers } from "../chat/answer.js";
@@ -79,7 +79,7 @@ export async function summarizeVersion(versionId: string): Promise<void> {
 
   try {
     const res = await llm.chat.completions.create({
-      model: config.CHAT_MODEL,
+      model: ai.chatModel,
       temperature: 0,
       max_tokens: 500,
       response_format: { type: "json_object" },
