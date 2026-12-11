@@ -5,11 +5,11 @@
 export function PassageText({ text }: { text: string }) {
   const blocks = text.split(/\n{2,}/);
   return (
-    <div className="space-y-3 text-sm leading-relaxed text-zinc-800">
+    <div className="space-y-3 text-sm leading-6 text-stone-700">
       {blocks.map((b, i) => {
         if (b.startsWith("## ")) {
           return (
-            <p key={i} className="font-semibold text-zinc-900">
+            <p key={i} className="pt-1 font-semibold text-stone-900">
               {b.slice(3)}
             </p>
           );
@@ -27,12 +27,12 @@ export function PassageText({ text }: { text: string }) {
             );
           const [head, ...body] = rows;
           return (
-            <div key={i} className="overflow-x-auto">
+            <div key={i} className="overflow-x-auto rounded-lg ring-1 ring-stone-200">
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr>
                     {head.map((c, j) => (
-                      <th key={j} className="border border-zinc-200 bg-zinc-50 px-2 py-1 text-left font-medium">
+                      <th key={j} className="border-b border-stone-200 bg-stone-50 px-2.5 py-1.5 text-left font-semibold text-stone-700">
                         {c}
                       </th>
                     ))}
@@ -40,9 +40,9 @@ export function PassageText({ text }: { text: string }) {
                 </thead>
                 <tbody>
                   {body.map((r, k) => (
-                    <tr key={k}>
+                    <tr key={k} className="even:bg-stone-50/50">
                       {r.map((c, j) => (
-                        <td key={j} className="border border-zinc-200 px-2 py-1">
+                        <td key={j} className="border-t border-stone-100 px-2.5 py-1.5">
                           {c}
                         </td>
                       ))}

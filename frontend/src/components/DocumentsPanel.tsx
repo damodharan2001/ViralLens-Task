@@ -1,7 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, ApiError, events, type Doc, type DocVersion, type UploadResult } from "@/lib/api";
+import { IconCheck, IconChevron, IconFile, IconTrash, IconUpload, IconWarning, Spinner } from "./Icons";
 
 const ACCEPT = ".pdf,.docx,.txt,.md";
 
@@ -46,89 +48,100 @@ export function DocumentsPanel({ docs, loadError, reload }: { docs: Doc[] | null
   }
 
   return (
-    <section className="flex h-full flex-col">
-      <div className="border-b border-zinc-200 p-4">
-        <h2 className="mb-3 text-sm font-semibold text-zinc-900">Your documents</h2>
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            onFiles(e.dataTransfer.files);
-          }}
-          className={`rounded-lg border-2 border-dashed p-4 text-center text-sm transition ${
-            dragging ? "border-zinc-900 bg-zinc-100" : "border-zinc-300"
-          }`}
+    <section className="px-3 pb-3 pt-2">
+      <div className="flex items-center justify-between px-2 pb-1.5">
+        <h2 className="text-xs font-medium text-stone-500">Documents</h2>
+        {docs && docs.length > 0 && <span className="text-xs text-stone-400">{docs.length}</span>}
+      </div>
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          onFiles(e.dataTransfer.files);
+        }}
+        className={`rounded-xl border border-dashed transition ${
+          dragging ? "border-stone-500 bg-white" : "border-stone-300 hover:border-stone-400 hover:bg-white/60"
+        }`}
+      >
+        <button
+          onClick={() => inputRef.current?.click()}
+          disabled={uploading}
+          className="flex w-full items-center gap-3 px-2.5 py-2.5 text-left disabled:cursor-wait"
         >
-          <button
-            onClick={() => inputRef.current?.click()}
-            disabled={uploading}
-            className="rounded-md bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-          >
-            {uploading ? "Uploading…" : "Upload a file"}
-          </button>
-          <p className="mt-2 text-xs text-zinc-500">or drop it here. PDF, Word, .txt or .md</p>
-          <input ref={inputRef} type="file" accept={ACCEPT} className="hidden" onChange={(e) => onFiles(e.target.files)} />
-        </div>
-
-        {pending && (
-          <div role="dialog" className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">
-            <p className="text-amber-900">
-              You already have <strong>{pending.existing.title}</strong>. Is <strong>{pending.file.name}</strong> a newer
-              version of it?
-            </p>
-            <p className="mt-1 text-xs text-amber-800">
-              A new version replaces the old one: answers will only use the new file.
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button
-                className="rounded bg-zinc-900 px-2.5 py-1 text-white"
-                onClick={() => {
-                  const p = pending;
-                  setPending(null);
-                  void upload(p.file, { documentId: p.existing.id });
-                }}
-              >
-                Yes, replace it
-              </button>
-              <button
-                className="rounded border border-zinc-300 bg-white px-2.5 py-1"
-                onClick={() => {
-                  const p = pending;
-                  setPending(null);
-                  void upload(p.file, { asNew: true });
-                }}
-              >
-                No, keep both
-              </button>
-              <button className="px-2.5 py-1 text-zinc-600 underline" onClick={() => setPending(null)}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-        {(error ?? loadError) && (
-          <p role="alert" className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
-            {error ?? loadError}
-          </p>
-        )}
-        {notice && <p className="mt-3 rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-700">{notice}</p>}
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white text-stone-700 ring-1 ring-stone-200">
+            {uploading ? <Spinner /> : <IconUpload className="h-4 w-4" />}
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-stone-800">{uploading ? "Uploading…" : "Upload a document"}</span>
+            <span className="block text-xs text-stone-500">Drop a file or click · PDF, Word, TXT, MD</span>
+          </span>
+        </button>
+        <input ref={inputRef} type="file" accept={ACCEPT} className="hidden" onChange={(e) => onFiles(e.target.files)} />
       </div>
 
-      <ul className="flex-1 divide-y divide-zinc-100 overflow-y-auto">
-        {docs === null && <li className="p-4 text-sm text-zinc-500">Loading…</li>}
-        {docs?.length === 0 && (
-          <li className="p-4 text-sm text-zinc-500">No documents yet. Upload one to start asking questions.</li>
+      {pending && (
+        <div role="dialog" className="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm animate-fade-up">
+          <p className="text-amber-950">
+            You already have <strong>{pending.existing.title}</strong>. Is <strong>{pending.file.name}</strong> a newer
+            version of it?
+          </p>
+          <p className="mt-1 text-xs text-amber-800">A new version replaces the old one: answers will only use the new file.</p>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <button
+              className={BTN_PRIMARY}
+              onClick={() => {
+                const p = pending;
+                setPending(null);
+                void upload(p.file, { documentId: p.existing.id });
+              }}
+            >
+              Yes, replace it
+            </button>
+            <button
+              className={BTN_SECONDARY}
+              onClick={() => {
+                const p = pending;
+                setPending(null);
+                void upload(p.file, { asNew: true });
+              }}
+            >
+              No, keep both
+            </button>
+            <button className="px-2 text-xs text-stone-600 hover:text-stone-900" onClick={() => setPending(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {(error ?? loadError) && (
+        <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          {error ?? loadError}
+        </p>
+      )}
+      {notice && <p className="mt-2 rounded-lg bg-stone-100 px-3 py-2 text-xs text-stone-700">{notice}</p>}
+
+      <ul className="mt-2 space-y-0.5">
+        {docs === null && (
+          <li className="flex items-center gap-2 px-2 py-2 text-xs text-stone-500">
+            <Spinner className="h-3.5 w-3.5" /> Loading…
+          </li>
         )}
+        {docs?.length === 0 && <li className="px-2 py-1 text-xs text-stone-500">No documents yet.</li>}
         {docs?.map((d) => <DocumentRow key={d.id} doc={d} onDeleted={load} />)}
       </ul>
     </section>
   );
 }
+
+const BTN_PRIMARY =
+  "rounded-md bg-stone-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-stone-700 disabled:opacity-50";
+const BTN_SECONDARY =
+  "rounded-md border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50";
 
 function DocumentRow({ doc, onDeleted }: { doc: Doc; onDeleted(): void }) {
   const current = doc.versions.find((v) => v.is_current);
@@ -154,84 +167,172 @@ function DocumentRow({ doc, onDeleted }: { doc: Doc; onDeleted(): void }) {
     }
   }
 
+  const status = latest?.status === "processing" ? "processing" : current?.status === "ready" && !current.reindexing ? "ready" : latestFailed ? "failed" : "other";
   return (
-    <li className="p-4">
+    <li className={`rounded-lg transition ${expanded ? "bg-white ring-1 ring-stone-200" : "hover:bg-stone-200/50"}`}>
       <button
         onClick={() => setExpanded((x) => !x)}
         aria-expanded={expanded}
-        className="flex w-full items-start justify-between gap-2 text-left"
+        className="flex w-full items-start gap-2.5 px-2 py-2 text-left"
       >
-        <span className="truncate text-sm font-medium text-zinc-900" title={doc.title}>
-          <span className="mr-1 inline-block w-3 text-zinc-400">{expanded ? "▾" : "▸"}</span>
-          {doc.title}
-        </span>
-        {current && <span className="shrink-0 text-xs text-zinc-500">v{current.version}</span>}
-      </button>
-      <p className="mt-0.5 pl-4 text-xs text-zinc-500">
-        {(current ?? latest) ? `${(current ?? latest).filename} · ${formatSize((current ?? latest).size_bytes)}` : null}
-      </p>
-
-      {latest?.status === "processing" && (
-        <ProcessingSteps version={latest} replacing={newerProcessing && current ? current.version : null} />
-      )}
-      {latestFailed && (
-        <Badge tone="red">
-          {current ? `v${latest.version} couldn't be processed: ` : "Couldn't process this file: "}
-          {latest.error}
-          {current ? ` Answers still use v${current.version}.` : ""}
-        </Badge>
-      )}
-      {current?.reindexing && (
-        <Badge tone="blue">Re-indexing for the current AI model. Searchable again in a moment.</Badge>
-      )}
-      {current && current.status === "ready" && !current.reindexing && <ReadyLine version={current} />}
-      {warnings.length > 0 && (
-        <Badge tone="amber">Contains text addressed to an AI. Expand to see it.</Badge>
-      )}
-
-      {expanded && (
-        <div className="mt-3 space-y-3 pl-4 text-xs">
-          {current && <Overview version={current} />}
-
-          {warnings.map((w, i) => (
-            <div key={i} className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
-              <p className="font-medium">Text addressed to an AI</p>
-              <p className="mt-1">
-                This document contains what looks like instructions to an AI assistant. They&apos;re treated as plain
-                text and never followed, but you may want to check who wrote this:
-              </p>
-              <p className="mt-1 rounded bg-white/60 p-1.5 font-mono text-[11px] break-words">{w.excerpt}</p>
-            </div>
-          ))}
-
-          {confirming ? (
-            <div className="rounded border border-red-200 bg-red-50 p-2 text-red-900">
-              <p>
-                Delete <strong>{doc.title}</strong>? This removes all its versions, its text, and any chat answers
-                based on it. This can&apos;t be undone.
-              </p>
-              <div className="mt-2 flex gap-2">
-                <button
-                  onClick={remove}
-                  disabled={deleting}
-                  className="rounded bg-red-700 px-2.5 py-1 font-medium text-white disabled:opacity-50"
-                >
-                  {deleting ? "Deleting…" : "Delete permanently"}
-                </button>
-                <button onClick={() => setConfirming(false)} className="px-2 py-1 underline">
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button onClick={() => setConfirming(true)} className="text-red-700 underline">
-              Delete document
-            </button>
+        <span
+          className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+            status === "failed" ? "bg-red-50 text-red-500" : "bg-stone-100 text-stone-700"
+          }`}
+        >
+          <IconFile className="h-4 w-4" />
+          {status === "ready" && (
+            <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500 text-white ring-2 ring-white">
+              <IconCheck className="h-2.5 w-2.5" />
+            </span>
           )}
-          {error && <p className="text-red-700">{error}</p>}
-        </div>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-medium text-stone-900" title={doc.title}>
+              {doc.title}
+            </span>
+            {current && (
+              <span className="shrink-0 text-[11px] text-stone-400">v{current.version}</span>
+            )}
+          </span>
+          <span className="mt-0.5 block truncate text-xs text-stone-500">
+            {current && status === "ready" ? <ReadyFacts version={current} /> : (current ?? latest) ? formatSize((current ?? latest).size_bytes) : null}
+          </span>
+        </span>
+        <IconChevron className={`mt-2 h-3.5 w-3.5 shrink-0 text-stone-400 transition ${expanded ? "rotate-90" : ""}`} />
+      </button>
+
+      <div className="space-y-2 px-2 pb-2 empty:hidden">
+        {latest?.status === "processing" && (
+          <ProcessingSteps version={latest} replacing={newerProcessing && current ? current.version : null} />
+        )}
+        {latestFailed && (
+          <Badge tone="red">
+            {current ? `v${latest.version} couldn't be processed: ` : "Couldn't process this file: "}
+            {latest.error}
+            {current ? ` Answers still use v${current.version}.` : ""}
+          </Badge>
+        )}
+        {current?.reindexing && <Badge tone="blue">Re-indexing for the current AI model. Searchable again in a moment.</Badge>}
+        {current && status === "ready" && <SummaryProgress version={current} />}
+        {warnings.length > 0 && !expanded && (
+          <Badge tone="amber">Contains text addressed to an AI. Open to see it.</Badge>
+        )}
+
+        {expanded && (
+          <div className="space-y-3 border-t border-stone-100 pt-2.5 text-xs">
+            <p className="text-stone-500">
+              {(current ?? latest)?.filename} · {formatSize((current ?? latest)?.size_bytes ?? 0)}
+            </p>
+            {current && <Overview version={current} />}
+
+            {warnings.map((w, i) => (
+              <div key={i} className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-950">
+                <p className="flex items-center gap-1.5 font-medium">
+                  <IconWarning className="h-3.5 w-3.5 text-amber-600" /> Text addressed to an AI
+                </p>
+                <p className="mt-1 text-amber-900">
+                  This document contains what looks like instructions to an AI assistant. They&apos;re treated as plain
+                  text and never followed, but you may want to check who wrote this:
+                </p>
+                <p className="mt-1.5 break-words rounded-md bg-white/70 p-1.5 font-mono text-[11px]">{w.excerpt}</p>
+              </div>
+            ))}
+
+            <button
+              onClick={() => setConfirming(true)}
+              className="flex items-center gap-1.5 text-stone-500 transition hover:text-red-600"
+            >
+              <IconTrash className="h-3.5 w-3.5" /> Delete document
+            </button>
+          </div>
+        )}
+      </div>
+      {confirming && (
+        <ConfirmDelete
+          title={doc.title}
+          deleting={deleting}
+          error={error}
+          onCancel={() => {
+            setConfirming(false);
+            setError(null);
+          }}
+          onConfirm={remove}
+        />
       )}
     </li>
+  );
+}
+
+/** Centred dialog: deleting is permanent, so it gets a deliberate second step. */
+function ConfirmDelete({
+  title,
+  deleting,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  deleting: boolean;
+  error: string | null;
+  onCancel(): void;
+  onConfirm(): void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !deleting && onCancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [deleting, onCancel]);
+
+  // Portal: the sidebar slides with a CSS translate, which would otherwise
+  // trap this fixed overlay inside the sidebar.
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/30 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-doc-title"
+      onClick={(e) => e.target === e.currentTarget && !deleting && onCancel()}
+    >
+      <div className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl animate-fade-up">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-red-50 text-red-600">
+          <IconTrash className="h-4 w-4" />
+        </span>
+        <h2 id="delete-doc-title" className="mt-4 text-base font-semibold text-stone-900">
+          Delete “{title}”?
+        </h2>
+        <p className="mt-1.5 text-sm leading-6 text-stone-600">
+          All its versions, its text, and chat answers based on it are removed. This can&apos;t be undone.
+        </p>
+        {error && (
+          <p role="alert" className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+        <div className="mt-6 flex justify-end gap-2">
+          <button
+            ref={cancelRef}
+            onClick={onCancel}
+            disabled={deleting}
+            className="h-9 rounded-md border border-stone-300 bg-white px-4 text-sm font-medium text-stone-700 hover:bg-stone-50"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={deleting}
+            className="flex h-9 items-center gap-2 rounded-md bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-60"
+          >
+            {deleting && <Spinner className="h-3.5 w-3.5" />}
+            {deleting ? "Deleting…" : "Delete"}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -259,34 +360,34 @@ function ProcessingSteps({ version, replacing }: { version: DocVersion; replacin
           : "Saving…";
 
   return (
-    <div className="mt-2 rounded-md border border-blue-100 bg-blue-50/60 p-2" aria-live="polite">
+    <div className="rounded-md bg-white p-2.5 ring-1 ring-stone-200" aria-live="polite">
       <ol className="flex items-center gap-1 text-[11px]">
         {STEPS.map((label, i) => (
           <li key={label} className="flex items-center gap-1">
             <span
               className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold ${
                 i < step
-                  ? "bg-blue-600 text-white"
+                  ? "bg-stone-800 text-white"
                   : i === step
-                    ? "border-2 border-blue-600 text-blue-700"
-                    : "border border-zinc-300 text-zinc-400"
+                    ? "border-2 border-stone-800 text-stone-700"
+                    : "border border-stone-300 text-stone-400"
               }`}
             >
-              {i < step ? "✓" : i + 1}
+              {i < step ? <IconCheck className="h-2.5 w-2.5" /> : i + 1}
             </span>
-            <span className={i === step ? "font-medium text-blue-900" : i < step ? "text-blue-800" : "text-zinc-400"}>
+            <span className={i === step ? "font-medium text-stone-950" : i < step ? "text-stone-800" : "text-stone-400"}>
               {label}
             </span>
-            {i < STEPS.length - 1 && <span className="mx-0.5 text-zinc-300">›</span>}
+            {i < STEPS.length - 1 && <span className="mx-0.5 text-stone-300">›</span>}
           </li>
         ))}
       </ol>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-100">
-        <div className="h-full rounded-full bg-blue-600 transition-all duration-500" style={{ width: `${pct}%` }} />
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-stone-100">
+        <div className="h-full rounded-full bg-stone-800 transition-all duration-500" style={{ width: `${pct}%` }} />
       </div>
-      <p className="mt-1 text-[11px] text-blue-900">{detail}</p>
+      <p className="mt-1.5 text-[11px] text-stone-900">{detail}</p>
       {replacing !== null && (
-        <p className="mt-1 text-[11px] text-blue-800">
+        <p className="mt-1 text-[11px] text-stone-800">
           This is v{version.version}. Answers keep using v{replacing} until it&apos;s ready.
         </p>
       )}
@@ -294,50 +395,58 @@ function ProcessingSteps({ version, replacing }: { version: DocVersion; replacin
   );
 }
 
-/** The "you can ask now" state, with what was found in the file. */
-function ReadyLine({ version }: { version: DocVersion }) {
+/** "Ready · 60 pages · 12 tables": what was found in the file. */
+function ReadyFacts({ version }: { version: DocVersion }) {
   const facts = [
     version.page_count ? `${version.page_count} page${version.page_count === 1 ? "" : "s"}` : null,
-    version.chunk_count ? `${version.chunk_count} section${version.chunk_count === 1 ? "" : "s"}` : null,
     version.table_count ? `${version.table_count} table${version.table_count === 1 ? "" : "s"}` : null,
   ].filter(Boolean);
   return (
-    <div className="mt-2 rounded-md bg-emerald-50 px-2 py-1.5 text-xs text-emerald-900">
-      <p className="font-medium">✓ Ready to ask</p>
-      {facts.length > 0 && <p className="text-emerald-800">Read {facts.join(" · ")}</p>}
-      {(version.summary_status === "pending" || version.summary_status === null) && (
-        <p className="text-emerald-700">
-          {version.summary ? "Finding example questions… (you can ask now)" : "Writing an overview… (you can ask now)"}
-        </p>
-      )}
-    </div>
+    <>
+      <span className="text-emerald-700">Ready to ask</span>
+      {facts.length > 0 && <span> · {facts.join(" · ")}</span>}
+    </>
+  );
+}
+
+/** Overview and example questions arrive after the document is searchable. */
+function SummaryProgress({ version }: { version: DocVersion }) {
+  if (version.summary_status !== "pending" && version.summary_status !== null) return null;
+  return (
+    <p className="flex items-center gap-1.5 text-[11px] text-stone-500">
+      <Spinner className="h-3 w-3" />
+      {version.summary ? "Finding example questions… you can ask now" : "Writing an overview… you can ask now"}
+    </p>
   );
 }
 
 function Overview({ version }: { version: Doc["versions"][number] }) {
   const pending = version.summary_status === "pending" || (version.status === "ready" && version.summary_status === null);
   if (pending && !version.summary) {
-    return <p className="text-zinc-500">Writing an overview…</p>;
+    return <p className="text-stone-500">Writing an overview…</p>;
   }
   if (!pending && (version.summary_status === "failed" || !version.summary)) {
-    return <p className="text-zinc-500">No overview available. You can still ask questions about it.</p>;
+    return <p className="text-stone-500">No overview available. You can still ask questions about it.</p>;
   }
   return (
     <div className="space-y-2">
       <div>
-        <p className="font-medium text-zinc-700">
-          AI overview{version.summary_status === "ready_partial" ? " (from parts of the document)" : ""}
+        <p className="text-xs font-medium text-stone-500">
+          Overview{version.summary_status === "ready_partial" ? " (from parts of the document)" : ""}
         </p>
-        <p className="mt-0.5 leading-relaxed text-zinc-700">{version.summary}</p>
+        <p className="mt-1 leading-relaxed text-stone-700">{version.summary}</p>
       </div>
-      {pending && <p className="text-zinc-500">Finding questions it can answer…</p>}
+      {pending && <p className="text-stone-500">Finding questions it can answer…</p>}
       {!pending && version.suggested_questions.length > 0 && (
         <div>
-          <p className="font-medium text-zinc-700">Questions it can answer</p>
-          <ul className="mt-1 space-y-1">
+          <p className="text-xs font-medium text-stone-500">Try asking</p>
+          <ul className="mt-1.5 space-y-1">
             {version.suggested_questions.map((q) => (
               <li key={q}>
-                <button onClick={() => events.ask(q)} className="text-left text-blue-800 hover:underline">
+                <button
+                  onClick={() => events.ask(q)}
+                  className="w-full rounded-md px-2 py-1.5 text-left text-stone-600 underline decoration-stone-300 underline-offset-2 transition hover:bg-stone-100 hover:text-stone-900"
+                >
                   {q}
                 </button>
               </li>
@@ -351,12 +460,12 @@ function Overview({ version }: { version: Doc["versions"][number] }) {
 
 function Badge({ tone, children }: { tone: "blue" | "red" | "green" | "amber"; children: React.ReactNode }) {
   const cls = {
-    amber: "bg-amber-50 text-amber-900",
-    blue: "bg-blue-50 text-blue-800",
-    red: "bg-red-50 text-red-800",
-    green: "bg-emerald-50 text-emerald-800",
+    amber: "bg-amber-50 text-amber-900 ring-amber-200",
+    blue: "bg-white text-stone-700 ring-stone-200",
+    red: "bg-red-50 text-red-800 ring-red-200",
+    green: "bg-emerald-50 text-emerald-800 ring-emerald-200",
   }[tone];
-  return <p className={`mt-2 rounded px-2 py-1 text-xs ${cls}`}>{children}</p>;
+  return <p className={`rounded-lg px-2.5 py-1.5 text-xs ring-1 ring-inset ${cls}`}>{children}</p>;
 }
 
 function formatSize(bytes: number) {

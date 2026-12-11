@@ -4,16 +4,19 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, type AiSettings, type User } from "@/lib/api";
 import { AiSwitch } from "@/components/AiSwitch";
-import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { ChatPanel } from "@/components/ChatPanel";
+import { Sidebar } from "@/components/Sidebar";
+import { IconMenu, LogoMark, Spinner } from "@/components/Icons";
+import { useChats } from "@/lib/useChats";
 import { useDocuments } from "@/lib/useDocuments";
-import { DeleteAccount } from "@/components/DeleteAccount";
 
 export default function Home() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
-  const documents = useDocuments();
   const [ai, setAi] = useState<AiSettings | null>(null);
+  const [navOpen, setNavOpen] = useState(false);
+  const documents = useDocuments();
+  const chats = useChats();
 
   useEffect(() => {
     api<{ user: User; ai: AiSettings }>("/api/auth/me")
@@ -24,38 +27,42 @@ export default function Home() {
       .catch(() => router.replace("/login"));
   }, [router]);
 
-  async function logout() {
-    await api("/api/auth/logout", { method: "POST" });
-    router.replace("/login");
+  if (!user) {
+    return (
+      <main className="flex min-h-screen items-center justify-center gap-3 text-sm text-stone-500">
+        <Spinner /> Loading your documents…
+      </main>
+    );
   }
 
-  if (!user) {
-    return <main className="flex min-h-screen items-center justify-center text-zinc-500">Loading…</main>;
-  }
+  const title = chats.conversations.find((c) => c.id === chats.activeId)?.title ?? "New chat";
 
   return (
-    <main className="flex h-screen flex-col bg-zinc-50">
-      <header className="flex items-center justify-between gap-4 border-b border-zinc-200 bg-white px-6 py-3">
-        <div className="flex items-center gap-3">
-          <span className="whitespace-nowrap font-semibold text-zinc-900">Docs Chat</span>
-          {ai && <AiSwitch ai={ai} onChange={setAi} />}
-        </div>
-        <div className="flex min-w-0 items-center gap-4 whitespace-nowrap text-sm">
-          <span className="hidden min-w-0 truncate text-zinc-600 lg:inline" title={user.email}>
-            {user.email}
-          </span>
-          <button onClick={logout} className="font-medium text-zinc-900 underline">
-            Sign out
+    <div className="flex h-screen overflow-hidden bg-stone-50">
+      <Sidebar
+        user={user}
+        documents={documents}
+        chats={chats}
+        open={navOpen}
+        onClose={() => setNavOpen(false)}
+      />
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-stone-200 bg-white/80 px-4 backdrop-blur sm:px-6">
+          <button
+            onClick={() => setNavOpen(true)}
+            className="-ml-1 rounded-md p-1.5 text-stone-600 hover:bg-stone-100 lg:hidden"
+            aria-label="Open documents and chats"
+          >
+            <IconMenu className="h-5 w-5" />
           </button>
-          <DeleteAccount />
-        </div>
-      </header>
-      <div className="flex min-h-0 flex-1">
-        <aside className="w-64 shrink-0 border-r lg:w-80 border-zinc-200 bg-white">
-          <DocumentsPanel docs={documents.docs} loadError={documents.error} reload={documents.reload} />
-        </aside>
-        <ChatPanel documents={documents} />
-      </div>
-    </main>
+          <LogoMark className="h-6 w-6 lg:hidden" />
+          <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-stone-900" title={title}>
+            {title}
+          </h1>
+          {ai && <AiSwitch ai={ai} onChange={setAi} />}
+        </header>
+        <ChatPanel documents={documents} chats={chats} />
+      </main>
+    </div>
   );
 }
