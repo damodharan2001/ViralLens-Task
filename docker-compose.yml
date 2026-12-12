@@ -11,9 +11,11 @@ services:
       interval: 2s
       retries: 30
 
-  # Free, open-source models served locally; no API key.
+  # Free, open-source models served locally; no API key. Pinned: an Ollama of
+  # another version sharing this volume once deleted the qwen2.5-8k model it
+  # couldn't read, and "latest" would mean everyone runs something different.
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.21
     environment:
       OLLAMA_KEEP_ALIVE: "30m"
     volumes: [ollama:/root/.ollama]
@@ -26,7 +28,7 @@ services:
   # build "qwen2.5-8k": qwen2.5:3b with an 8K context baked in, so prompts
   # aren't silently truncated whatever the server's default context is.
   models:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.21
     environment:
       OLLAMA_HOST: ollama:11434
     entrypoint:

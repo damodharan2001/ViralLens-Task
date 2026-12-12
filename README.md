@@ -27,12 +27,25 @@ docker compose up --build
 
 Then open http://localhost:3000 and create an account.
 
+**Which setup to use:**
+
+| Your machine | Setup | Answer time |
+| --- | --- | --- |
+| Mac (Apple Silicon) | Native Ollama, steps below | 1–5 seconds |
+| Linux or Windows with a decent CPU | The one command above | 25–120 seconds |
+| Any, slow or busy | The one command above, then **OpenAI** at the top of the page with your own key | a few seconds |
+
+Uploading and search work in every setup; only answer speed differs.
+
 - **First start downloads about 2.2 GB of models** (Ollama, `nomic-embed-text`
   and `qwen2.5:3b`). From a fresh clone it took about 6 minutes to be ready.
   Later starts are quick.
 - **Inside Docker the models run on CPU,** so an answer takes roughly 25–120
-  seconds (49 seconds in the fresh-clone test) and a 3-page PDF about 10
-  seconds to process. Answers stream while they're written.
+  seconds (49 seconds in the fresh-clone test) and a 3-page PDF about 10–20
+  seconds to process. Answers stream while they're written. On a heavily
+  loaded 8 GB M1 the CPU model fell below one word per second, so the app waits
+  up to 5 minutes (`LLM_TIMEOUT_SECONDS`) and then says plainly that the local
+  AI was too slow, with what to do.
 - **On a Mac, use native Ollama for 10–20x speed.** Docker can't use the Apple
   GPU, but native Ollama can. Install [Ollama](https://ollama.com), then:
 
@@ -272,7 +285,7 @@ marked failed ("upload it again") rather than resumed.
 
 | Suite | What it covers | Result |
 |---|---|---|
-| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling, whole-document and yes/no question handling, a real-world table layout, API key encryption | 50/50 |
+| `cd backend && npx vitest run` | PDF and Word parsing, table chunking, citation and number checks, injection escaping, warnings, summary sampling, whole-document and yes/no question handling, a real-world table layout, API key encryption, error messages | 56/56 |
 | `bash backend/test/e2e-upload.sh` | Upload, versioning, user isolation, bad files, size limit, retrieval sanity | 27/27 |
 | `bash backend/test/e2e-delete.sh` | Deletion leaves no trace in the database, answer redaction, delete mid-processing, account deletion, overviews, warnings | 26/26 |
 | `cd backend && npx tsx test/eval.ts` | Answer quality against the real model: 24 questions with known outcomes | 17/24, stable across runs |

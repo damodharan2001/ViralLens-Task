@@ -27,7 +27,19 @@ describe("describeChatFailure", () => {
     expect(message).not.toContain("sk-proj");
   });
 
-  it("local model failures stay generic", () => {
+  it("local timeout: says it was slow and what to do", () => {
+    const e = new OpenAI.APIConnectionTimeoutError();
+    const { message } = describeChatFailure(e, local);
+    expect(message).toMatch(/took too long/);
+    expect(message).toMatch(/OpenAI/);
+  });
+
+  it("local server down: says to check Ollama", () => {
+    const e = new OpenAI.APIConnectionError({ message: "fetch failed" });
+    expect(describeChatFailure(e, local).message).toMatch(/Ollama is running/);
+  });
+
+  it("other local model failures stay generic", () => {
     const e = err(OpenAI.InternalServerError, 500, {}, "boom");
     expect(describeChatFailure(e, local).message).toBe("Something went wrong while answering. Try again.");
   });

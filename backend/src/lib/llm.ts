@@ -10,8 +10,10 @@ import { decryptSecret } from "./userKeys.js";
 export const llm = new OpenAI({
   baseURL: ai.baseURL,
   apiKey: ai.apiKey,
-  timeout: 120_000,
-  maxRetries: 2,
+  timeout: ai.provider === "ollama" ? config.LLM_TIMEOUT_SECONDS * 1000 : 120_000,
+  // A request that timed out on a slow CPU will time out again; one retry
+  // still covers a dropped connection without tripling the wait.
+  maxRetries: ai.provider === "ollama" ? 1 : 2,
 });
 
 // nomic-embed-text is trained with task prefixes; without them retrieval
@@ -233,7 +235,17 @@ export function describeChatFailure(e: unknown, chat: ChatTarget): { message: st
   if (!(e instanceof OpenAI.APIError)) return { message: generic, log: String(e instanceof Error ? e.stack : e) };
   // OpenAI's messages can echo part of the key; never log or show them raw.
   const log = `${chat.choice} ${chat.model}: HTTP ${e.status ?? "-"} ${e.type ?? ""} ${(e.message ?? "").replace(/sk-[\w*-]+/g, "sk-<redacted>")}`;
-  if (chat.choice !== "openai") return { message: generic, log };
+  if (chat.choice !== "openai") {
+    if (e instanceof OpenAI.APIConnectionTimeoutError)
+      return {
+        message:
+          "The local AI took too long to answer. It runs on this computer's processor, which can be slow. Try again, switch to OpenAI at the top of the page, or see the README to make it faster.",
+        log,
+      };
+    if (e instanceof OpenAI.APIConnectionError)
+      return { message: "The local AI isn't reachable. Check that Ollama is running, then try again.", log };
+    return { message: generic, log };
+  }
   const orLocal = "or switch to Local AI at the top of the page.";
   if (e instanceof OpenAI.RateLimitError && (e.code === "insufficient_quota" || /quota|credit|billing/i.test(e.message)))
     return { message: `Your OpenAI account has no credit left. Add credit at platform.openai.com/settings/organization/billing, ${orLocal}`, log };

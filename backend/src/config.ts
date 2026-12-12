@@ -25,6 +25,10 @@ const Env = z.object({
   // the context per request, and the default (2-4K) silently truncates.
   CHAT_MODEL: z.string().default("qwen2.5-8k"),
   EMBEDDING_MODEL: z.string().default("nomic-embed-text"),
+  // How long to wait for the local model before giving up. Inside Docker it
+  // runs on the CPU only, where a slow or busy machine needed over 2 minutes
+  // just to read a question's passages; 120s turned those into failures.
+  LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(10).max(3600).default(300),
 
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
